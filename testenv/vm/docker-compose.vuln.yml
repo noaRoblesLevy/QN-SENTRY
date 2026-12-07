@@ -1,0 +1,40 @@
+# Intentionally vulnerable lab services for the offensive phase (#99, docs 12.3).
+#
+# Separate from the public decoys (docker-compose.yml): these are GENUINELY exploitable, so
+# they must NOT be open to the internet like the decoys are. By default the dev portal is
+# published only on 127.0.0.1 (safe for local work). On the VM, expose it only behind a
+# firewall that allows our own source IP, never 0.0.0.0/0 (see vuln-app/README.md).
+#
+# Run it next to nothing else, locally:
+#   cd testenv/vm
+#   docker compose -f docker-compose.vuln.yml up -d --build
+services:
+  # The dev portal: a login and an employee search, both SQL-injectable, with a weak admin
+  # password. This is the initial-access target (#104).
+  vuln-app:
+    build: ./vuln-app
+    ports:
+      # 127.0.0.1 only: never bind this to 0.0.0.0 without a firewall (it is exploitable)
+      - "127.0.0.1:8082:8000"
+    networks: [edge, internal]
+    logging: &limited-logs
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "3"
+    restart: unless-stopped
+
+  # The pivot target: reachable only from the internal network (so only after vuln-app is
+  # compromised), never published. This is the lateral-movement target (#105).
+  internal-host:
+    build: ./internal-host
+    networks: [internal]
+    logging: *limited-logs
+    restart: unless-stopped
+
+networks:
+  edge:
+  internal:
+    # No route to the internet and not published: internal-host is reachable only by pivoting
+    # through vuln-app, which sits on both networks.
+    internal: true
