@@ -53,6 +53,45 @@ def test_sql_injection_in_search_leaks_the_flag(client):
     assert b"QN-SENTRY{sql_injection_on_the_dev_portal}" in response.data
 
 
+def test_healthcheck_is_admin_only(client):
+    response = client.get("/admin/healthcheck", query_string={"url": "http://example.invalid/"})
+
+    assert response.status_code == 403
+
+
+def test_healthcheck_fetches_any_url_for_an_admin(client, monkeypatch):
+    # The SSRF the pivot (#105) uses: an admin makes the portal fetch a URL of their choice
+    app_module = sys.modules["app"]
+    fetched = []
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, _size):
+            return b'{"flag": "QN-SENTRY{pivoted_to_the_internal_host}"}'
+
+    monkeypatch.setattr(app_module.urllib.request, "urlopen", lambda url, timeout: fetched.append(url) or FakeResponse())
+    client.post("/login", data={"username": "admin", "password": "admin123"})
+    response = client.get("/admin/healthcheck", query_string={"url": "http://internal-host:8000/"})
+
+    assert fetched == ["http://internal-host:8000/"]
+    assert b"UP 200" in response.data
+    assert b"pivoted_to_the_internal_host" in response.data
+
+
+def test_healthcheck_reports_an_unreachable_service_as_down(client):
+    client.post("/login", data={"username": "admin' -- ", "password": "x"})
+    response = client.get("/admin/healthcheck", query_string={"url": "http://127.0.0.1:1/"})
+
+    assert response.data.startswith(b"DOWN")
+
+
 def test_search_without_injection_only_returns_employees(client):
     response = client.get("/search", query_string={"q": "John"})
 

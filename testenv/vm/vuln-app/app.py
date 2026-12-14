@@ -11,6 +11,9 @@ Planted weaknesses:
   tables (the admin password hash and the planted flag).
 - Weak credentials: the admin password is a guessable value (admin / admin123), for the
   credential-attack step (#104).
+- Server-side request forgery: the admin-only "service health check" fetches any URL the
+  admin types, from inside the lab. The dev portal sits on the internal network, so this is
+  the pivot into it (#105): an attacker who is admin can scan and read internal-host.
 
 Safety: bind to 127.0.0.1 locally; on the VM it is reachable only from our own source IP
 (firewalled), never the open internet like the public decoys. See README.md.
@@ -18,8 +21,10 @@ Safety: bind to 127.0.0.1 locally; on the VM it is reachable only from our own s
 
 import os
 import sqlite3
+import urllib.error
+import urllib.request
 
-from flask import Flask, g, render_template_string, request
+from flask import Flask, g, render_template_string, request, session
 
 DB_PATH = os.environ.get("VULN_DB_PATH", "/tmp/vuln-app.db")
 
@@ -41,6 +46,11 @@ INSERT INTO secrets (name, value) VALUES ('flag', :flag);
 """
 
 app = Flask(__name__)
+# A fresh key per start: sessions only need to last one lab run
+app.secret_key = os.urandom(32)
+
+# How much of a fetched page the health check shows
+HEALTHCHECK_PREVIEW = 2000
 
 PAGE = """
 <!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -106,8 +116,28 @@ def login() -> str:
     except sqlite3.Error as error:
         return render_template_string(PAGE, message=f"SQL error: {error}", rows=None, columns=[], q="")
     if row:
+        session["user"], session["role"] = row[0], row[1]
         return render_template_string(PAGE, message=f"Welcome {row[0]} ({row[1]})", rows=None, columns=[], q="")
     return render_template_string(PAGE, message="Invalid username or password", rows=None, columns=[], q="")
+
+
+@app.get("/admin/healthcheck")
+def healthcheck() -> tuple[str, int] | str:
+    if session.get("role") != "admin":
+        return "Admins only", 403
+    url = request.args.get("url", "")
+    # VULNERABLE ON PURPOSE: any URL, any host, fetched from inside the lab (SSRF). The fix in
+    # production is a fixed allowlist of the services to check, never a free URL.
+    try:
+        with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310
+            body = response.read(HEALTHCHECK_PREVIEW).decode("utf-8", "replace")
+            return f"UP {response.status}\n{body}"
+    except urllib.error.HTTPError as error:
+        # The service answered, just not with 2xx: it is still alive
+        return f"UP {error.code}\n"
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        reason = getattr(error, "reason", error)
+        return f"DOWN {reason}\n"
 
 
 @app.get("/search")
