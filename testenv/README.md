@@ -50,4 +50,20 @@ Stop it with the same `-f` options and `down`.
 
 ### Deploy on the VM
 
-Set `STAGING_ADDRESS=dev.badsecurityinc.be` in `.env`, point the DNS record `dev` to the VM and run `docker compose up -d --build` (without the local file). Caddy then requests an HTTPS certificate automatically, which also makes `dev.badsecurityinc.be` visible in Certificate Transparency logs.
+For the offensive phase (#98) the VM is provisioned reproducibly with [`vm/provision.sh`](vm/provision.sh). From a machine where `gcloud` is authenticated (`gcloud auth login`) and this repo is checked out:
+
+```bash
+cd testenv/vm
+PROJECT=<gcp-project> ./provision.sh      # ZONE, VM_NAME, MACHINE_TYPE optional
+```
+
+The script creates the VM, opens only ports 80, 443 and 2222 (SSH stays on Google's IAP range), installs Docker, copies this folder, and starts the stack with `STAGING_ADDRESS=dev.badsecurityinc.be`. It then prints the VM's external IP. Point the DNS A record `dev.badsecurityinc.be` at that IP (at one.com); Caddy then requests an HTTPS certificate automatically, which also makes `dev.badsecurityinc.be` visible in Certificate Transparency logs.
+
+Stop the VM when you are not testing, and tear it down after the project (#61):
+
+```bash
+PROJECT=<gcp-project> ./teardown.sh stop     # keeps the disk, restart later
+PROJECT=<gcp-project> ./teardown.sh delete   # VM, disk and firewall rules
+```
+
+To do it by hand instead: set `STAGING_ADDRESS=dev.badsecurityinc.be` in `.env`, point the DNS record `dev` to the VM and run `docker compose up -d --build` (without the local file).
