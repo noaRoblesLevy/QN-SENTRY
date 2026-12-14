@@ -47,7 +47,7 @@ The code of the offensive module is complete. What is left is the deliverable wo
 1. **Record the demo** following chapter 16 (local stack + `testenv/vm/docker-compose.demo.yml`).
    The script was rehearsed on 14/12/2026 as run 2: all 8 steps succeeded once each, three flags
    were recovered, and the run left 27 audit-log entries. The portal's access log of that run is
-   kept as evidence in [`evidence/offensive-run-2-access.log`](evidence/offensive-run-2-access.log).
+   kept as evidence in [`evidence/offensive-run-2-access.txt`](evidence/offensive-run-2-access.txt).
 2. **Hand in** the offensive report of the recorded run, the remediation guide (chapter 15), the
    rules of engagement (chapter 14) and the legal section 5.7.
 3. **Optional re-test** after applying the fixes of chapter 15 to a copy of the lab: the before

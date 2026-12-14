@@ -79,7 +79,7 @@ Run through the real stack with the setup of 16.2 (rule planner):
   `pivoted_to_the_internal_host`). 27 audit-log entries; the report PDF was generated.
 - From the worker, `internal-host` does not resolve: the overlay only exposes the portal, so the
   pivot really has to go through the portal.
-- The portal's access log of run 2 is in [`evidence/offensive-run-2-access.log`](evidence/offensive-run-2-access.log);
+- The portal's access log of run 2 is in [`evidence/offensive-run-2-access.txt`](evidence/offensive-run-2-access.txt);
   the defender view (#124) uses these lines.
 
 ## 16.7 Afterwards
