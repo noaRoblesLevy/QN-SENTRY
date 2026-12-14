@@ -119,6 +119,33 @@ def test_an_unknown_technique_id_is_shown_not_dropped():
     assert "not in the knowledge base yet" in text
 
 
+def test_every_step_shows_what_a_defender_would_see():
+    text = text_of(build_offensive_report(run(FULL_CHAIN)))
+
+    assert "What a defender would see" in text
+    assert "Defender view:" in text and "Detection:" in text
+    # The example log lines are in the report
+    assert "203.0.113.7" in text
+    assert "POST /login" in text
+    # The login bypass hides in a POST body, the UNION does not
+    assert "Partly visible" in text and "Logged" in text
+
+
+def test_defender_coverage_summary_counts_the_steps():
+    text = text_of(build_offensive_report(run(FULL_CHAIN)))
+
+    # Full chain: UNION and discovery logged; bypass, guessing and internal loot only partly
+    assert "2 of 5 steps leave a trace a simple rule alerts on" in text
+    assert "3 leave a trace that looks like normal use" in text
+    assert "0 leave none" in text
+
+
+def test_a_run_with_no_steps_has_no_defender_section():
+    text = text_of(build_offensive_report(run([])))
+
+    assert "What a defender would see" not in text
+
+
 # ---------- attack.py knowledge base ----------
 
 

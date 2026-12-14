@@ -21,7 +21,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from qnsentry.offensive import attack
+from qnsentry.offensive import attack, defender
 from qnsentry.report.pdf import (
     INK,
     LINE,
@@ -40,6 +40,15 @@ from qnsentry.report.pdf import (
 # severity palette: a succeeded attack step is not "good", it is just what happened.
 SUCCESS = (colors.HexColor("#0a7a72"), colors.HexColor("#e5f4f2"))
 MISS = (MUTED, colors.HexColor("#eef1f4"))
+
+# The defender view (#109): green when a default log catches the step, amber when it leaves only a
+# trace that looks normal, red when it leaves nothing. Here colour does mean good or bad: for the
+# lab owner, an attack that is logged is the good case.
+VISIBILITY_COLORS = {
+    defender.LOGGED: colors.HexColor("#2f7d32"),
+    defender.PARTIAL: colors.HexColor("#a86400"),
+    defender.NOT_LOGGED: colors.HexColor("#b3261e"),
+}
 
 
 @dataclass
@@ -122,7 +131,7 @@ def build_offensive_report(data: OffensiveReportData) -> bytes:
         story.append(
             Paragraph(
                 "Each step in the order it ran, with its MITRE ATT&CK technique, the evidence it "
-                "produced, and how to stop it.",
+                "produced, what a defender would see of it, and how to stop it.",
                 styles["intro"],
             )
         )
@@ -130,6 +139,15 @@ def build_offensive_report(data: OffensiveReportData) -> bytes:
             story.append(_step_block(number, row, styles))
     else:
         story.append(Paragraph("The run executed no steps.", styles["body"]))
+
+    # ---------- Defender view (#109) ----------
+    if data.steps:
+        story += [
+            Spacer(1, 6 * mm),
+            Paragraph("What a defender would see", styles["h1"]),
+            Paragraph(_coverage_text(data.steps), styles["intro"]),
+            _defender_table(data.steps, styles),
+        ]
 
     # ---------- Consolidated remediation ----------
     story += [Spacer(1, 6 * mm), Paragraph("Remediation summary", styles["h1"])]
@@ -275,9 +293,66 @@ def _step_block(number: int, row: OffensiveStepRow, styles) -> KeepTogether:
                 styles["step_tech"],
             ),
             Paragraph(f"<b>Evidence:</b> {_x(row.evidence)}", styles["step_text"]),
+            *_defender_lines(row, styles),
             Paragraph(f"<b>Remediation:</b> {_x(tech.remediation)}", styles["step_text"]),
         ]
     )
+
+
+def _defender_lines(row: OffensiveStepRow, styles) -> list[Paragraph]:
+    seen = defender.view(row.step, row.technique)
+    color = VISIBILITY_COLORS[seen.visibility]
+    lines = [
+        Paragraph(
+            f"<b>Defender view:</b> <font color='{color.hexval()}'><b>"
+            f"{_x(defender.VISIBILITY_LABELS[seen.visibility])}</b></font> in {_x(seen.log_source)}",
+            styles["step_text"],
+        )
+    ]
+    if seen.example:
+        lines.append(Paragraph(_x(seen.example), styles["log_line"]))
+    lines.append(Paragraph(f"<b>Detection:</b> {_x(seen.detection)}", styles["step_text"]))
+    return lines
+
+
+def _coverage_text(steps: list[OffensiveStepRow]) -> str:
+    counts = defender.coverage([(row.step, row.technique) for row in steps])
+    total = len(steps)
+    return (
+        f"With the lab's default logging, <b>{counts[defender.LOGGED]} of {total}</b> steps leave a "
+        f"trace a simple rule alerts on, <b>{counts[defender.PARTIAL]}</b> leave a trace that looks "
+        f"like normal use, and <b>{counts[defender.NOT_LOGGED]}</b> leave none. The detection rules in "
+        "the step blocks above close those gaps."
+    )
+
+
+def _defender_table(steps: list[OffensiveStepRow], styles) -> Table:
+    rows = [["Step", "Visibility", "Where it shows up"]]
+    style = [
+        ("FONT", (0, 0), (-1, 0), SANS_BOLD, 8),
+        ("TEXTCOLOR", (0, 0), (-1, 0), MUTED),
+        ("BACKGROUND", (0, 0), (-1, 0), RAISED),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.5, LINE),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]
+    for number, row in enumerate(steps, start=1):
+        seen = defender.view(row.step, row.technique)
+        color = VISIBILITY_COLORS[seen.visibility]
+        rows.append(
+            [
+                Paragraph(f"{number}. {_x(row.step)}", styles["cell"]),
+                Paragraph(
+                    f"<font color='{color.hexval()}'><b>{_x(defender.VISIBILITY_LABELS[seen.visibility])}</b></font>",
+                    styles["cell"],
+                ),
+                Paragraph(_x(seen.log_source), styles["cell"]),
+            ]
+        )
+    table = Table(rows, colWidths=[62 * mm, 28 * mm, None], repeatRows=1)
+    table.setStyle(TableStyle(style))
+    return table
 
 
 def _remediation_table(remediations: list[tuple[attack.Technique, int]], styles) -> Table:
@@ -359,5 +434,9 @@ def _offensive_styles() -> dict[str, ParagraphStyle]:
     )
     styles["step_text"] = ParagraphStyle(
         "step_text", **base, fontSize=9.5, leading=13, leftIndent=37 * mm, spaceBefore=2
+    )
+    styles["log_line"] = ParagraphStyle(
+        "log_line", fontName=MONO, textColor=INK, fontSize=7.5, leading=10, leftIndent=37 * mm,
+        spaceBefore=2, borderPadding=3, backColor=RAISED,
     )
     return styles
