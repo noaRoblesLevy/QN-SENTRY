@@ -6,7 +6,7 @@ from qnsentry.config import settings
 celery_app = Celery(
     "qnsentry",
     broker=settings.redis_url,
-    include=["qnsentry.worker.tasks", "qnsentry.worker.retention"],
+    include=["qnsentry.worker.tasks", "qnsentry.worker.retention", "qnsentry.worker.offensive"],
 )
 
 celery_app.conf.update(

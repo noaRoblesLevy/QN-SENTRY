@@ -81,8 +81,14 @@ def execute(
     *,
     authorize: Callable[[], Authorization],
     killed: Callable[[], bool] = lambda: False,
+    on_result: Callable[[StepResult], None] = lambda result: None,
 ) -> RunOutcome:
-    """Run `steps` in order against `target`, re-checking the kill switch and the gate before each."""
+    """Run `steps` in order against `target`, re-checking the kill switch and the gate before each.
+
+    `on_result` is called with every result as soon as its step ends, so the run job (#101) can
+    store it right away: the dashboard follows the run live, and a worker that dies mid-run
+    keeps the steps it already did.
+    """
     outcome = RunOutcome()
     for step in steps:
         # Kill switch first: an operator's stop wins over everything, without a DNS lookup
@@ -98,6 +104,7 @@ def execute(
         except Exception as error:  # a broken step is a failed step, never a crashed run
             result = StepResult.failed(step.name, step.technique, f"the step raised an error: {error}")
         outcome.results.append(result)
+        on_result(result)
         if result.success:
             target.loot.update(result.detail)
         if not should_continue_after(result):
