@@ -41,12 +41,18 @@ falls back to the rule planner on any unusable answer.
 
 In dependency order. Each is a vertical slice: branch, build, test, PR.
 
-1. **Exploitable outdated service (RCE)** — remainder of #99. The fourth planted weakness that
-   was deliberately deferred: a genuinely exploitable outdated service that yields an **OS shell**
-   (T1059) and **privilege escalation** (T1068). Must sit behind the firewall (our source IP
-   only), never public. This unblocks the shell/privesc half of #105.
-2. **Post-exploitation: privesc and shell** — remaining half of #105 (T1021/T1068), on top of the
-   RCE service above.
+1. ~~**Exploitable outdated service (RCE)** — remainder of #99.~~ **Open PR #123** covers this
+   together with item 2 below, in one slice: rather than a separate container, the dev portal's
+   existing admin session now also reaches an admin-only "diagnostics" tool with a genuine OS
+   command injection (T1059) — the fourth planted weakness 12.3 calls for, without a second
+   externally-reachable service to provision and firewall (the executor attacks one `base_url`
+   per run, so a second container would need its own plumbing for no added teaching value).
+2. ~~**Post-exploitation: privesc and shell** — remaining half of #105 (T1021/T1068)~~, **also in
+   PR #123**: a planted sudo misconfiguration on that same host escalates the shell above to
+   root (T1068), and a root-only flag proves it (T1005). Not built: a literal T1021 SSH pivot —
+   the SSRF relay from #116 already reaches and reads the second host, which is the goal that
+   stage served. Once #123 is reviewed and merged, #99 and #105 can both close and this section
+   drops to item 3.
 3. **Defender view** — #109 (could). Per attack step, which logs and alerts it would generate;
    closes the red/blue loop.
 4. **Deliverables** — #110. End-to-end demo recording (scan -> plan -> exploit -> pivot ->
