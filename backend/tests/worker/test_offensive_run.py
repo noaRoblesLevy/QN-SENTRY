@@ -295,10 +295,12 @@ def test_a_failed_step_still_lets_the_run_continue_to_the_next_approval():
     assert run.next_step == 1
 
 
-def test_the_default_chain_is_initial_access_then_pivot():
+def test_the_default_chain_is_initial_access_then_privesc_then_pivot():
     from qnsentry.offensive.chain import default_chain
 
-    assert [s.technique for s in default_chain()] == ["T1190", "T1190", "T1110", "T1046", "T1090"]
+    assert [s.technique for s in default_chain()] == [
+        "T1190", "T1190", "T1110", "T1059", "T1068", "T1005", "T1046", "T1090",
+    ]
 
 
 def test_a_plan_from_before_the_planner_still_runs_its_steps():

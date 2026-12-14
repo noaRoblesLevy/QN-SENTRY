@@ -10,7 +10,9 @@
 #   docker compose -f docker-compose.vuln.yml up -d --build
 services:
   # The dev portal: a login and an employee search, both SQL-injectable, with a weak admin
-  # password. This is the initial-access target (#104).
+  # password. This is the initial-access target (#104). It also bundles an admin-only
+  # diagnostics tool with a command injection, chained with a sudo misconfiguration inside the
+  # container: the privilege-escalation and loot target (#105).
   vuln-app:
     build: ./vuln-app
     ports:

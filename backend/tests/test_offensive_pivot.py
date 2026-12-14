@@ -12,11 +12,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from qnsentry.offensive.exploits.pivot import (
-    collect_internal_loot,
-    discover_internal_services,
-    login_form,
-)
+from qnsentry.offensive.exploits.base import login_form
+from qnsentry.offensive.exploits.pivot import collect_internal_loot, discover_internal_services
 from qnsentry.offensive.executor import Step, Target, execute
 from qnsentry.offensive.authorization import Authorization
 

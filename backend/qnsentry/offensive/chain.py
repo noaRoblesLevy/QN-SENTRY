@@ -4,14 +4,15 @@ The planner (#103) chooses the next step from this catalog only: it never writes
 a URL or a parameter. Every step is pinned to the run's lab target by the code below, so the
 most a planner can do is pick another step from this list, or stop.
 
-The catalog is in kill-chain order: initial access on the dev portal (#104), then the pivot into
-the internal network (#105). The rule planner walks it in this order.
+The catalog is in kill-chain order: initial access on the dev portal (#104), then an OS shell,
+privilege escalation and root loot on that same host (#105), then the pivot into the internal
+network (#105). The rule planner walks it in this order.
 """
 
 from dataclasses import dataclass
 
 from qnsentry.offensive.executor import Step
-from qnsentry.offensive.exploits import pivot, web_app
+from qnsentry.offensive.exploits import pivot, privesc, web_app
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,33 @@ def catalog(*, timeout: float = 10.0) -> list[CatalogEntry]:
             ),
             "Tries a short list of weak passwords against the portal's admin account.",
             foothold=True,
+        ),
+        CatalogEntry(
+            Step(
+                "Command injection on the legacy diagnostics tool",
+                "T1059",
+                lambda target: privesc.command_injection_shell(target.base_url, target.loot, timeout=timeout),
+            ),
+            "Runs arbitrary OS commands through the portal's admin-only diagnostics tool.",
+            foothold=True,
+        ),
+        CatalogEntry(
+            Step(
+                "Privilege escalation via sudo misconfiguration",
+                "T1068",
+                lambda target: privesc.escalate_via_sudo_misconfig(target.base_url, target.loot, timeout=timeout),
+            ),
+            "Uses a NOPASSWD sudo rule on python3 to become root on the portal's host.",
+            foothold=False,
+        ),
+        CatalogEntry(
+            Step(
+                "Root-only loot collection",
+                "T1005",
+                lambda target: privesc.collect_root_loot(target.base_url, target.loot, timeout=timeout),
+            ),
+            "Reads the root-only planted flag now that privilege escalation succeeded.",
+            foothold=False,
         ),
         CatalogEntry(
             Step(
