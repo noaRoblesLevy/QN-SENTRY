@@ -29,6 +29,14 @@ class ModuleStatus(StrEnum):
     FAILED = "failed"
 
 
+class OffensiveRunStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"  # every step ran
+    STOPPED = "stopped"  # the kill switch, the gate or an unreachable target ended it early
+    FAILED = "failed"  # the run itself broke (not a step: a failed step is a normal result)
+
+
 class Severity(StrEnum):
     INFO = "info"
     LOW = "low"
@@ -112,6 +120,10 @@ class Domain(Base):
     # a production client: the offensive modules refuse to run against a domain without this
     # flag, so by construction they cannot be pointed at a real company (docs 12.2, 12.8).
     lab_target: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Where the lab's attackable web app answers (#101), e.g. http://dev.badsecurityinc.be:8080.
+    # Set by hand together with lab_target and cleared when lab_target is cleared, so an
+    # offensive run never takes an address from the operator at start time.
+    lab_url: Mapped[str | None] = mapped_column(Text)
 
     client: Mapped[Client] = relationship(back_populates="domains")
     # Newest scan first, as the dashboard expects
@@ -121,6 +133,9 @@ class Domain(Base):
     # Addresses the user confirmed may get a port scan (#81)
     port_scan_approvals: Mapped[list["PortScanApproval"]] = relationship(
         back_populates="domain", cascade="all, delete-orphan", order_by="PortScanApproval.ip"
+    )
+    offensive_runs: Mapped[list["OffensiveRun"]] = relationship(
+        back_populates="domain", cascade="all, delete-orphan", order_by="OffensiveRun.id.desc()"
     )
 
     @property
@@ -287,3 +302,65 @@ class Finding(Base):
     )
 
     scan: Mapped[Scan] = relationship(back_populates="findings")
+
+
+class OffensiveRun(Base):
+    """One offensive run against a lab target (#101, docs 12.4 and 12.7).
+
+    A separate job from a scan: started only by a human who confirmed "I am authorized to
+    attack this target", and stoppable at any time with the kill switch.
+    """
+
+    __tablename__ = "offensive_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"))
+    status: Mapped[OffensiveRunStatus] = mapped_column(
+        enum_column(OffensiveRunStatus), default=OffensiveRunStatus.QUEUED
+    )
+    # The domain's lab_url when the run started: what this run attacked, even if it changes later
+    target_url: Mapped[str] = mapped_column(Text)
+    # When the operator confirmed the attack; a run cannot exist without it
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Set by the kill switch; the worker stops before its next step
+    kill_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Why the run ended early (kill switch, gate refusal, unreachable target); null when completed
+    stopped_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    domain: Mapped[Domain] = relationship(back_populates="offensive_runs")
+    steps: Mapped[list["OffensiveStep"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", order_by="OffensiveStep.id"
+    )
+
+    @property
+    def active(self) -> bool:
+        return self.status in (OffensiveRunStatus.QUEUED, OffensiveRunStatus.RUNNING)
+
+    def finish(self, status: OffensiveRunStatus, reason: str | None = None) -> None:
+        self.status = status
+        self.stopped_reason = reason or None
+        self.finished_at = datetime.now(UTC)
+
+
+class OffensiveStep(Base):
+    """The result of one executed step of an offensive run (a StepResult, stored)."""
+
+    __tablename__ = "offensive_steps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("offensive_runs.id", ondelete="CASCADE"))
+    step: Mapped[str] = mapped_column(String(200))
+    technique: Mapped[str] = mapped_column(String(20))  # MITRE ATT&CK id, e.g. T1190
+    success: Mapped[bool]
+    evidence: Mapped[str] = mapped_column(Text)
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    run: Mapped[OffensiveRun] = relationship(back_populates="steps")

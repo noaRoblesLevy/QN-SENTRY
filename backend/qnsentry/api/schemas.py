@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from qnsentry.db.models import ModuleStatus, ScanStatus, Severity
+from qnsentry.db.models import ModuleStatus, OffensiveRunStatus, ScanStatus, Severity
 
 # One or more labels of letters, digits and hyphens, followed by a top-level domain
 DOMAIN_PATTERN = re.compile(
@@ -62,6 +62,9 @@ class LabTargetIn(BaseModel):
     """
 
     lab_target: StrictBool
+    # Where the lab's attackable web app answers (#101). Must belong to the domain (see
+    # qnsentry.offensive.scope); cleared when lab_target is set to false.
+    lab_url: str | None = Field(default=None, max_length=2000)
 
 
 class OffensiveAuthorizeIn(BaseModel):
@@ -129,6 +132,49 @@ class DomainOut(BaseModel):
     port_scan_ips: list[str]
     # A lab target we own and may actively attack (#100); false for every production client
     lab_target: bool
+    # Where an offensive run attacks the lab (#101); null unless lab_target
+    lab_url: str | None = None
+
+
+class OffensiveRunIn(BaseModel):
+    """Start an offensive run (#101). Unlike the preflight, the confirmation is required here:
+    no run exists without a human having ticked "I am authorized to attack this target"."""
+
+    confirmed: StrictBool
+
+
+class OffensiveStepOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    step: str
+    technique: str  # MITRE ATT&CK id
+    success: bool
+    evidence: str
+    detail: dict[str, Any]
+    created_at: datetime
+
+
+class OffensiveRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    domain_id: int
+    status: OffensiveRunStatus
+    target_url: str
+    confirmed_at: datetime
+    kill_requested_at: datetime | None
+    # Why the run ended early; null when it completed or still runs
+    stopped_reason: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    steps: list[OffensiveStepOut]
+
+
+class KillSwitchOut(BaseModel):
+    """The global kill switch's result: how many active runs were told to stop."""
+
+    stopped: int
 
 
 class AuthorizationOut(BaseModel):
