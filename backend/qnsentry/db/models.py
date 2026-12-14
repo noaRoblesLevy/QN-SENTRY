@@ -108,6 +108,10 @@ class Domain(Base):
     # permission to scan it. Ownership (#48): when the DNS TXT record was found.
     permission_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A lab target we own and are authorized to actively attack (#100). Set by hand, never on
+    # a production client: the offensive modules refuse to run against a domain without this
+    # flag, so by construction they cannot be pointed at a real company (docs 12.2, 12.8).
+    lab_target: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     client: Mapped[Client] = relationship(back_populates="domains")
     # Newest scan first, as the dashboard expects

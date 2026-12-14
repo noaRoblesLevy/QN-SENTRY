@@ -54,6 +54,29 @@ class DomainCreate(BaseModel):
         return domain
 
 
+class LabTargetIn(BaseModel):
+    """Mark a domain as a lab target we may actively attack, or unmark it (#100).
+
+    StrictBool: only the JSON value true or false, never "yes" or 1. Setting it has legal
+    weight, so it is a deliberate true/false, never a loose value.
+    """
+
+    lab_target: StrictBool
+
+
+class OffensiveAuthorizeIn(BaseModel):
+    """The human confirmation for an offensive run (#100).
+
+    This asks the gate for a verdict, so a missing or false confirmation is not a 422 but a
+    refusal the gate returns (reason NOT_CONFIRMED): the preflight can be asked "would this be
+    authorized?" and answer honestly. The hard "you must confirm" enforcement belongs on the
+    run action itself (#101). StrictBool: only the JSON value true or false.
+    """
+
+    # The operator ticks "I am authorized to attack this target" for this run
+    confirmed: StrictBool = False
+
+
 class PortScanApprovalsIn(BaseModel):
     """The addresses of a domain the user confirms may get a port scan (#81)."""
 
@@ -104,6 +127,16 @@ class DomainOut(BaseModel):
     verification_record: str
     # Addresses the user confirmed may get a port scan (#81)
     port_scan_ips: list[str]
+    # A lab target we own and may actively attack (#100); false for every production client
+    lab_target: bool
+
+
+class AuthorizationOut(BaseModel):
+    """The offensive authorization gate's verdict (#100)."""
+
+    authorized: bool
+    # Empty when authorized; the refusal message otherwise
+    reason: str = ""
 
 
 class AddressOut(BaseModel):
