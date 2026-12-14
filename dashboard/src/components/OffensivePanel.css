@@ -1,0 +1,110 @@
+.lab-targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+}
+
+.lab-target-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.lab-target-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.lab-target-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.lab-url {
+  margin: 2px 0 0;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.lab-target-active,
+.start-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.confirm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 14px;
+}
+
+.lab-runs {
+  margin-top: var(--space-2);
+}
+
+.no-runs {
+  margin: 0;
+  font-size: 13px;
+}
+
+.mark-lab {
+  margin: var(--space-6) 0 var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.mark-lab h3 {
+  margin: 0 0 var(--space-1);
+  font-size: 14px;
+}
+
+.mark-lab > p {
+  margin: 0 0 var(--space-3);
+  font-size: 13px;
+}
+
+.mark-lab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.mark-lab-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 480px;
+  padding: var(--space-2) 0;
+}
+
+.mark-lab-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.kill-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.kill-switch-row p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}

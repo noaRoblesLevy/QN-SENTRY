@@ -11,11 +11,30 @@ export function mockVerificationRecord(domain: string): string {
 }
 
 function verifiedDomain(name: string) {
-  return { permission_confirmed: true, verified: true, verification_record: mockVerificationRecord(name), port_scan_ips: [] }
+  return {
+    permission_confirmed: true,
+    verified: true,
+    verification_record: mockVerificationRecord(name),
+    port_scan_ips: [],
+    lab_target: false,
+    lab_url: null,
+  }
 }
 
 export function unverifiedDomain(name: string) {
-  return { permission_confirmed: true, verified: false, verification_record: mockVerificationRecord(name), port_scan_ips: [] }
+  return {
+    permission_confirmed: true,
+    verified: false,
+    verification_record: mockVerificationRecord(name),
+    port_scan_ips: [],
+    lab_target: false,
+    lab_url: null,
+  }
+}
+
+/** The lab we own and may actively attack (#100): the BadSecurityInc test environment */
+function labDomain(name: string) {
+  return { ...verifiedDomain(name), lab_target: true, lab_url: `https://dev.${name}` }
 }
 
 /** The addresses a scan finds for a domain (Attack Surface, #4): a server of the company
@@ -33,7 +52,8 @@ export const mockClients: StoredClient[] = [
   {
     id: 1,
     name: 'BadSecurityInc',
-    domains: [{ id: 1, name: 'badsecurityinc.be', ...verifiedDomain('badsecurityinc.be') }],
+    // Our own lab (#99): marked as a lab target, so the offensive phase may attack it
+    domains: [{ id: 1, name: 'badsecurityinc.be', ...labDomain('badsecurityinc.be') }],
   },
   {
     id: 2,
@@ -242,3 +262,64 @@ export function findingTemplates(domain: string): FindingTemplate[] {
     },
   ]
 }
+
+// ---------- Offensive phase (#101, #103) ----------
+
+/** One step the mock offensive run can plan and execute, mirroring the backend catalog
+ * (qnsentry/offensive/chain.py) and its simulated result (qnsentry/offensive/exploits). */
+export type MockCatalogStep = {
+  name: string
+  // MITRE ATT&CK technique id
+  technique: string
+  // Why the (rule) planner picks this step, shown as the justification
+  justification: string
+  // The result once executed
+  success: boolean
+  evidence: string
+  detail: Record<string, unknown>
+}
+
+/** The default offensive chain against the lab, in kill-chain order: initial access on the
+ * dev portal (#104), then the pivot into the internal network (#105). */
+export const mockOffensiveCatalog: MockCatalogStep[] = [
+  {
+    name: 'SQL injection login bypass',
+    technique: 'T1190',
+    justification: 'The scan found an admin login on the dev portal; try the classic auth bypass first.',
+    success: true,
+    evidence: "Logged in as admin without a password using the payload admin' -- against the login form.",
+    detail: { payload: "admin' -- ", authenticated: true },
+  },
+  {
+    name: 'SQL injection data extraction',
+    technique: 'T1190',
+    justification: 'With injection confirmed, read data out of the portal database through the employee search.',
+    success: true,
+    evidence: 'A UNION injection in the employee search leaked the dev portal flag.',
+    detail: { flag: 'QN-SENTRY{sql_injection_on_the_dev_portal}' },
+  },
+  {
+    name: 'Admin password guessing',
+    technique: 'T1110',
+    justification: 'Recover the real admin password so later steps can log in normally.',
+    success: true,
+    evidence: 'The admin account uses the weak password admin123, guessed from a short list.',
+    detail: { username: 'admin', password: 'admin123' },
+  },
+  {
+    name: 'Internal service discovery through the portal',
+    technique: 'T1046',
+    justification: 'The portal admin health check accepts a URL (an SSRF); use it to find internal hosts.',
+    success: true,
+    evidence: 'The health check reached internal-host:8080, which is not published to the internet.',
+    detail: { services: ['http://internal-host:8080'] },
+  },
+  {
+    name: 'Internal loot collection through the portal',
+    technique: 'T1090',
+    justification: 'Use the same health check as a proxy to read data from the internal service.',
+    success: true,
+    evidence: 'Proxied through the portal to read the internal flag from internal-host.',
+    detail: { flag: 'QN-SENTRY{pivoted_to_the_internal_host}' },
+  },
+]

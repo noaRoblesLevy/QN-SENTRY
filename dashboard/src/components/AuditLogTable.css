@@ -1,0 +1,25 @@
+.audit-table .audit-time {
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+
+.audit-technique {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.audit-result {
+  text-transform: capitalize;
+  color: var(--ink-muted);
+}
+
+.audit-result.warn {
+  color: var(--sev-high);
+  font-weight: 500;
+}
+
+.audit-detail {
+  color: var(--ink-muted);
+  font-size: 13px;
+  max-width: 420px;
+}

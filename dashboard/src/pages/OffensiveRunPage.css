@@ -1,0 +1,29 @@
+.run-target,
+.run-url {
+  font-weight: 600;
+}
+
+.run-url {
+  font-size: 15px;
+  word-break: break-all;
+}
+
+.run-warning {
+  color: var(--sev-high);
+  margin: 0 0 var(--space-4);
+}
+
+.run-stopped {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--sev-high);
+  border-radius: var(--radius-md);
+  background: var(--sev-high-soft);
+  color: var(--ink);
+  margin: 0 0 var(--space-6);
+}
+
+.run-controls {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}

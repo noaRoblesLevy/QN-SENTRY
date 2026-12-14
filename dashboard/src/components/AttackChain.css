@@ -1,0 +1,177 @@
+.attack-chain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* Kill chain strip */
+.kill-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kill-chain-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.kill-chain-stage.reached {
+  color: var(--on-signal);
+  background: var(--signal);
+  border-color: var(--signal);
+  font-weight: 500;
+}
+
+.kill-chain-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--line-strong);
+}
+
+.kill-chain-stage.reached .kill-chain-dot {
+  background: var(--on-signal);
+}
+
+/* Steps */
+.chain-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chain-step {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.chain-step-pending {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 1px var(--signal);
+}
+
+.chain-step-planned {
+  opacity: 0.7;
+}
+
+.chain-step-marker {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.chain-step-done-success .chain-step-marker {
+  color: var(--signal);
+}
+
+.chain-step-done-failed .chain-step-marker {
+  color: var(--sev-high);
+}
+
+.chain-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.chain-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.chain-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.chain-step-name {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.technique-chip {
+  font-size: 12px;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+}
+
+.chain-step-tactic {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+.chain-step-reason,
+.chain-step-remediation,
+.chain-step-evidence {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.chain-step-evidence.success {
+  color: var(--ink);
+}
+
+.chain-step-evidence.failed {
+  color: var(--sev-high);
+}
+
+.chain-step-loot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  align-self: flex-start;
+  font-size: 13px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--sev-critical);
+  background: var(--sev-critical-soft);
+}
+
+.chain-step-approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+}
+
+.chain-step-remediation {
+  color: var(--ink);
+}
