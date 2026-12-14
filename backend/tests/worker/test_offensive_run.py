@@ -1,5 +1,5 @@
-"""The offensive run job (#101): the gate and the kill switch before every step, each result
-stored as it happens, and the run's end state."""
+"""The offensive run job (#101, #107): one approved step per job, the gate and the kill switch
+before it, its result stored and audited, then the run pauses for the next approval or ends."""
 
 import os
 from datetime import UTC, datetime
@@ -9,7 +9,7 @@ for name, value in {"POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test", "POSTG
 
 from qnsentry import verification  # noqa: E402
 from qnsentry.db import models  # noqa: E402
-from qnsentry.db.models import OffensiveRunStatus  # noqa: E402
+from qnsentry.db.models import AuditAction, OffensiveRunStatus  # noqa: E402
 from qnsentry.offensive.authorization import NOT_LAB_TARGET, OWNERSHIP_WITHDRAWN  # noqa: E402
 from qnsentry.offensive.executor import KILLED, Step  # noqa: E402
 from qnsentry.offensive.exploits.base import StepResult  # noqa: E402
@@ -19,8 +19,8 @@ NOW = datetime(2026, 12, 14, tzinfo=UTC)
 
 
 class FakeSession:
-    """Enough of a session for run_chain. `before_refresh` simulates another session (the API)
-    changing a row between two steps."""
+    """Enough of a session for run_approved_step. `before_refresh` simulates another session
+    (the API) changing a row between two checks."""
 
     def __init__(self, before_refresh=None):
         self.added, self.commits, self.refreshes = [], 0, 0
@@ -37,18 +37,6 @@ class FakeSession:
         self.before_refresh(self.refreshes)
 
 
-def lab_run(**domain):
-    fields = {"name": "lab.badsecurityinc.be", "lab_target": True, "permission_confirmed_at": NOW, "verified_at": NOW}
-    fields.update(domain)
-    return models.OffensiveRun(
-        id=7,
-        domain=models.Domain(**fields),
-        target_url="http://dev.lab.badsecurityinc.be",
-        confirmed_at=NOW,
-        status=OffensiveRunStatus.RUNNING,
-    )
-
-
 def step(name, success=True, detail=None, evidence="ok", calls=None):
     def run(target):
         if calls is not None:
@@ -58,86 +46,164 @@ def step(name, success=True, detail=None, evidence="ok", calls=None):
     return Step(name, "T1190", run)
 
 
+def lab_run(steps, next_step=0, **domain):
+    fields = {"name": "lab.badsecurityinc.be", "lab_target": True, "permission_confirmed_at": NOW, "verified_at": NOW}
+    fields.update(domain)
+    return models.OffensiveRun(
+        id=7,
+        domain=models.Domain(id=3, **fields),
+        target_url="http://dev.lab.badsecurityinc.be",
+        confirmed_at=NOW,
+        started_by="noa",
+        approved_by="quinten",
+        plan=[{"name": s.name, "technique": s.technique} for s in steps],
+        next_step=next_step,
+        status=OffensiveRunStatus.RUNNING,
+    )
+
+
 def stored(db):
     return [item for item in db.added if isinstance(item, models.OffensiveStep)]
 
 
-def test_every_step_runs_and_is_stored_and_the_run_completes():
-    db, run, calls = FakeSession(), lab_run(), []
+def audited(db):
+    return [(e.action, e.result) for e in db.added if isinstance(e, models.OffensiveAuditEntry)]
 
-    offensive.run_chain(db, run, [step("a", detail={"password": "admin123"}, calls=calls), step("b", calls=calls)], lookup=lambda d: True)
 
-    assert [s.step for s in stored(db)] == ["a", "b"]
-    assert stored(db)[0].detail == {"password": "admin123"}
-    # the loot of step a reached step b
-    assert calls[1] == ("b", {"password": "admin123"})
+def present(domain):
+    return True
+
+
+def test_only_the_approved_step_runs_and_the_run_waits_for_the_next():
+    calls = []
+    steps = [step("a", calls=calls), step("b", calls=calls)]
+    db, run = FakeSession(), lab_run(steps)
+
+    offensive.run_approved_step(db, run, steps, lookup=present)
+
+    assert [s.step for s in stored(db)] == ["a"]
+    assert [name for name, _ in calls] == ["a"]
+    assert run.status == OffensiveRunStatus.AWAITING_APPROVAL
+    assert run.next_step == 1
+    assert run.pending_step == {"index": 1, "name": "b", "technique": "T1190"}
+    # the next step needs a new approval, by whoever gives it
+    assert run.approved_by is None
+
+
+def test_the_executed_step_is_audited_with_its_approver():
+    steps = [step("a"), step("b")]
+    db, run = FakeSession(), lab_run(steps)
+
+    offensive.run_approved_step(db, run, steps, lookup=present)
+
+    [entry] = [e for e in db.added if isinstance(e, models.OffensiveAuditEntry)]
+    assert (entry.action, entry.result, entry.technique) == (AuditAction.STEP_EXECUTED, "succeeded", "T1190")
+    assert entry.operator == "worker"
+    assert "approved by quinten" in entry.detail
+    assert (entry.run_id, entry.domain_id, entry.target) == (7, 3, "http://dev.lab.badsecurityinc.be")
+
+
+def test_the_last_step_completes_the_run():
+    steps = [step("a"), step("b")]
+    db, run = FakeSession(), lab_run(steps, next_step=1)
+
+    offensive.run_approved_step(db, run, steps, lookup=present)
+
     assert run.status == OffensiveRunStatus.COMPLETED
     assert run.stopped_reason is None and run.finished_at is not None
+    assert audited(db)[-1] == (AuditAction.RUN_FINISHED, "completed")
 
 
-def test_each_result_is_committed_when_its_step_ends():
-    db, run = FakeSession(), lab_run()
-    commits_seen = []
+def test_the_loot_of_earlier_steps_reaches_a_later_job():
+    calls = []
+    steps = [step("a"), step("b", calls=calls)]
+    run = lab_run(steps, next_step=1)
+    run.steps = [
+        models.OffensiveStep(step="a", technique="T1190", success=True, evidence="ok", detail={"password": "admin123"}),
+        models.OffensiveStep(step="x", technique="T1190", success=False, evidence="no", detail={"password": "wrong"}),
+    ]
 
-    def watch(target):
-        commits_seen.append(db.commits)
-        return StepResult("b", "T1190", True, "ok")
+    offensive.run_approved_step(FakeSession(), run, steps, lookup=present)
 
-    offensive.run_chain(db, run, [step("a"), Step("b", "T1190", watch)], lookup=lambda d: True)
-
-    # step a was already committed before step b started
-    assert commits_seen == [1]
+    # only what successful steps learned
+    assert calls == [("b", {"password": "admin123"})]
 
 
-def test_the_kill_switch_stops_the_run_before_the_next_step():
-    run = lab_run()
+def test_a_step_that_is_not_the_approved_one_never_runs():
+    calls = []
+    approved = [step("a"), step("b")]
+    db, run = FakeSession(), lab_run(approved)
+    # the code's chain changed after the human approved the plan
+    changed = [step("something else", calls=calls), step("b")]
 
-    def kill_after_first_step(refreshes):
-        # refreshes: 1 = kill check step a, 2 = gate step a, 3 = kill check step b
+    offensive.run_approved_step(db, run, changed, lookup=present)
+
+    assert calls == [] and stored(db) == []
+    assert run.status == OffensiveRunStatus.FAILED
+    assert run.stopped_reason == offensive.PLAN_CHANGED
+
+
+def test_the_kill_switch_stops_the_run_before_the_step():
+    steps = [step("a"), step("b")]
+    run = lab_run(steps)
+    run.kill_requested_at = NOW
+    db = FakeSession()
+
+    offensive.run_approved_step(db, run, steps, lookup=present)
+
+    assert stored(db) == []
+    assert run.status == OffensiveRunStatus.STOPPED
+    assert run.stopped_reason == KILLED
+    assert (AuditAction.STEP_BLOCKED, "refused") in audited(db)
+
+
+def test_a_kill_during_the_step_ends_the_run_after_it():
+    steps = [step("a"), step("b")]
+    run = lab_run(steps)
+
+    def kill_while_running(refreshes):
+        # refreshes: 1 = kill check, 2 = gate, 3 = the check after the step
         if refreshes == 3:
             run.kill_requested_at = NOW
 
-    db = FakeSession(kill_after_first_step)
-    offensive.run_chain(db, run, [step("a"), step("b")], lookup=lambda d: True)
+    db = FakeSession(kill_while_running)
+    offensive.run_approved_step(db, run, steps, lookup=present)
 
     assert [s.step for s in stored(db)] == ["a"]
     assert run.status == OffensiveRunStatus.STOPPED
     assert run.stopped_reason == KILLED
 
 
-def test_a_lab_target_cleared_mid_run_stops_it():
-    run = lab_run()
+def test_a_cleared_lab_target_blocks_the_step():
+    steps = [step("a")]
+    db, run = FakeSession(), lab_run(steps, lab_target=False)
 
-    def unmark_after_first_step(refreshes):
-        if refreshes == 4:  # the gate check of step b
-            run.domain.lab_target = False
+    offensive.run_approved_step(db, run, steps, lookup=present)
 
-    db = FakeSession(unmark_after_first_step)
-    offensive.run_chain(db, run, [step("a"), step("b")], lookup=lambda d: True)
-
-    assert [s.step for s in stored(db)] == ["a"]
+    assert stored(db) == []
     assert run.stopped_reason == NOT_LAB_TARGET
+    assert (AuditAction.STEP_BLOCKED, "refused") in audited(db)
 
 
 def test_a_pulled_ownership_record_stops_the_run_and_withdraws_verification():
-    db, run = FakeSession(), lab_run()
-    answers = iter([True, False])
+    steps = [step("a")]
+    db, run = FakeSession(), lab_run(steps)
 
-    offensive.run_chain(db, run, [step("a"), step("b")], lookup=lambda d: next(answers))
+    offensive.run_approved_step(db, run, steps, lookup=lambda d: False)
 
-    assert [s.step for s in stored(db)] == ["a"]
-    assert run.status == OffensiveRunStatus.STOPPED
+    assert stored(db) == []
     assert run.stopped_reason == OWNERSHIP_WITHDRAWN
     assert run.domain.verified_at is None
 
 
 def test_a_failed_dns_lookup_stops_the_run_instead_of_continuing():
-    db, run = FakeSession(), lab_run()
+    steps = [step("a")]
+    db, run = FakeSession(), lab_run(steps)
 
     def broken(domain):
         raise verification.VerificationLookupFailed("timeout")
 
-    offensive.run_chain(db, run, [step("a")], lookup=broken)
+    offensive.run_approved_step(db, run, steps, lookup=broken)
 
     assert stored(db) == []
     assert run.stopped_reason == offensive.LOOKUP_FAILED
@@ -146,24 +212,25 @@ def test_a_failed_dns_lookup_stops_the_run_instead_of_continuing():
 
 
 def test_an_unreachable_target_stops_the_run_with_the_failed_step_stored():
-    db, run = FakeSession(), lab_run()
+    steps = [step("a", success=False, evidence="could not reach the target: refused"), step("b")]
+    db, run = FakeSession(), lab_run(steps)
 
-    offensive.run_chain(
-        db, run, [step("a", success=False, evidence="could not reach the target: refused"), step("b")], lookup=lambda d: True
-    )
+    offensive.run_approved_step(db, run, steps, lookup=present)
 
     assert [s.step for s in stored(db)] == ["a"]
     assert run.status == OffensiveRunStatus.STOPPED
     assert "unreachable" in run.stopped_reason
+    assert (AuditAction.STEP_EXECUTED, "failed") in audited(db)
 
 
-def test_a_failed_step_does_not_stop_the_run():
-    db, run = FakeSession(), lab_run()
+def test_a_failed_step_still_lets_the_run_continue_to_the_next_approval():
+    steps = [step("a", success=False, evidence="not vulnerable"), step("b")]
+    db, run = FakeSession(), lab_run(steps)
 
-    offensive.run_chain(db, run, [step("a", success=False, evidence="not vulnerable"), step("b")], lookup=lambda d: True)
+    offensive.run_approved_step(db, run, steps, lookup=present)
 
-    assert [(s.step, s.success) for s in stored(db)] == [("a", False), ("b", True)]
-    assert run.status == OffensiveRunStatus.COMPLETED
+    assert run.status == OffensiveRunStatus.AWAITING_APPROVAL
+    assert run.next_step == 1
 
 
 def test_the_default_chain_is_initial_access_then_pivot():

@@ -38,6 +38,10 @@ def schema():
 def empty_database():
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE clients RESTART IDENTITY CASCADE"))
+        # The audit log refuses TRUNCATE (a trigger, #107). Replica mode skips triggers for this
+        # transaction only; it needs a superuser, which the test database's user is.
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(text("TRUNCATE offensive_audit_log RESTART IDENTITY"))
 
 
 @pytest.fixture

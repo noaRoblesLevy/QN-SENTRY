@@ -3,11 +3,11 @@
 import ipaddress
 import re
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator
 
-from qnsentry.db.models import ModuleStatus, OffensiveRunStatus, ScanStatus, Severity
+from qnsentry.db.models import AuditAction, ModuleStatus, OffensiveRunStatus, ScanStatus, Severity
 
 # One or more labels of letters, digits and hyphens, followed by a top-level domain
 DOMAIN_PATTERN = re.compile(
@@ -54,6 +54,17 @@ class DomainCreate(BaseModel):
         return domain
 
 
+# Who performs an offensive action, for the audit log (#107). There is no login yet, so the
+# operator names themselves with every offensive action; a known limitation until auth exists.
+Operator = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class OperatorIn(BaseModel):
+    """The body of an offensive action that needs nothing but who does it (stop, kill switch)."""
+
+    operator: Operator
+
+
 class LabTargetIn(BaseModel):
     """Mark a domain as a lab target we may actively attack, or unmark it (#100).
 
@@ -61,6 +72,7 @@ class LabTargetIn(BaseModel):
     weight, so it is a deliberate true/false, never a loose value.
     """
 
+    operator: Operator
     lab_target: StrictBool
     # Where the lab's attackable web app answers (#101). Must belong to the domain (see
     # qnsentry.offensive.scope); cleared when lab_target is set to false.
@@ -76,6 +88,7 @@ class OffensiveAuthorizeIn(BaseModel):
     run action itself (#101). StrictBool: only the JSON value true or false.
     """
 
+    operator: Operator
     # The operator ticks "I am authorized to attack this target" for this run
     confirmed: StrictBool = False
 
@@ -140,7 +153,29 @@ class OffensiveRunIn(BaseModel):
     """Start an offensive run (#101). Unlike the preflight, the confirmation is required here:
     no run exists without a human having ticked "I am authorized to attack this target"."""
 
+    operator: Operator
     confirmed: StrictBool
+
+
+class StepApprovalIn(BaseModel):
+    """A human approves the next step of an offensive run (#107).
+
+    `step` is the index of the step the operator saw. An approval of any other step (a stale
+    screen, a double click) is refused, so a human never approves a step they did not see.
+    """
+
+    operator: Operator
+    step: StrictInt
+
+
+class PlannedStepOut(BaseModel):
+    name: str
+    technique: str  # MITRE ATT&CK id
+
+
+class PendingStepOut(PlannedStepOut):
+    # Its index in the plan: send it back with the approval
+    index: int
 
 
 class OffensiveStepOut(BaseModel):
@@ -168,7 +203,32 @@ class OffensiveRunOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    started_by: str
+    # Who approved the step that runs now; null while the run waits or has ended
+    approved_by: str | None
+    # Every step the run will execute, in order, as shown to the operator
+    plan: list[PlannedStepOut]
+    # The step that waits for approval; null unless status is awaiting_approval
+    pending_step: PendingStepOut | None
     steps: list[OffensiveStepOut]
+
+
+class AuditEntryOut(BaseModel):
+    """One entry of the offensive audit log (#107)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    action: AuditAction
+    operator: str
+    domain_id: int | None
+    domain_name: str | None
+    run_id: int | None
+    target: str | None
+    technique: str | None
+    result: str
+    detail: str
 
 
 class KillSwitchOut(BaseModel):

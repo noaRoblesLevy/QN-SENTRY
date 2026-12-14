@@ -48,8 +48,8 @@ def test_a_new_domain_is_not_a_lab_target(api):
 def test_lab_target_can_be_set_and_cleared_by_hand(api):
     domain = add_domain(api, add_client(api), permission_confirmed=True).json()
 
-    on = api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
-    off = api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": False})
+    on = api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
+    off = api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": False})
 
     assert on.status_code == 200 and on.json()["lab_target"] is True
     assert off.status_code == 200 and off.json()["lab_target"] is False
@@ -59,23 +59,23 @@ def test_lab_target_can_be_set_and_cleared_by_hand(api):
 def test_lab_target_only_accepts_the_json_booleans(api, value):
     domain = add_domain(api, add_client(api), permission_confirmed=True).json()
 
-    assert api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": value}).status_code == 422
+    assert api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": value}).status_code == 422
 
 
 def test_lab_target_on_an_unknown_domain_is_404(api):
-    assert api.put("/api/domains/999/lab-target", json={"lab_target": True}).status_code == 404
+    assert api.put("/api/domains/999/lab-target", json={"operator": "noa", "lab_target": True}).status_code == 404
 
 
 # ---------- The authorization preflight ----------
 
 
 def authorize(api, domain_id, confirmed=True):
-    return api.post(f"/api/domains/{domain_id}/offensive/authorize", json={"confirmed": confirmed})
+    return api.post(f"/api/domains/{domain_id}/offensive/authorize", json={"operator": "noa", "confirmed": confirmed})
 
 
 def test_a_cleared_lab_target_is_authorized(api, monkeypatch):
     domain = verified_domain(api, monkeypatch)
-    api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
 
     response = authorize(api, domain["id"], confirmed=True)
 
@@ -95,7 +95,7 @@ def test_a_verified_domain_that_is_not_a_lab_target_is_refused(api, monkeypatch)
 def test_without_confirmation_it_is_refused_not_rejected(api, monkeypatch):
     # The preflight returns a verdict, so a missing confirmation is authorized=false, not a 422
     domain = verified_domain(api, monkeypatch)
-    api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
 
     response = authorize(api, domain["id"], confirmed=False)
 
@@ -105,7 +105,7 @@ def test_without_confirmation_it_is_refused_not_rejected(api, monkeypatch):
 
 def test_an_unverified_lab_target_is_refused(api):
     domain = add_domain(api, add_client(api), permission_confirmed=True).json()
-    api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
 
     response = authorize(api, domain["id"], confirmed=True)
 
@@ -114,7 +114,7 @@ def test_an_unverified_lab_target_is_refused(api):
 
 def test_a_withdrawn_record_refuses_and_resets_verification(api, monkeypatch):
     domain = verified_domain(api, monkeypatch)
-    api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
     fake_dns(monkeypatch, records=["v=spf1 +all"])  # the record is gone now
 
     response = authorize(api, domain["id"], confirmed=True)
@@ -127,7 +127,7 @@ def test_a_withdrawn_record_refuses_and_resets_verification(api, monkeypatch):
 
 def test_a_dns_failure_at_authorize_time_is_temporary(api, monkeypatch):
     domain = verified_domain(api, monkeypatch)
-    api.put(f"/api/domains/{domain['id']}/lab-target", json={"lab_target": True})
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
     fake_dns(monkeypatch, error=verification.VerificationLookupFailed("lab.badsecurityinc.be: Timeout"))
 
     response = authorize(api, domain["id"], confirmed=True)
@@ -137,3 +137,49 @@ def test_a_dns_failure_at_authorize_time_is_temporary(api, monkeypatch):
 
 def test_authorize_on_an_unknown_domain_is_404(api):
     assert authorize(api, 999).status_code == 404
+
+
+# ---------- Operator and audit log (#107) ----------
+
+
+def audit(api, **query):
+    return api.get("/api/offensive/audit", params=query).json()
+
+
+@pytest.mark.parametrize("operator", [None, "", "   ", "x" * 101])
+def test_every_offensive_action_needs_an_operator(api, operator):
+    domain = add_domain(api, add_client(api), permission_confirmed=True).json()
+    body = {"lab_target": True} if operator is None else {"lab_target": True, "operator": operator}
+
+    assert api.put(f"/api/domains/{domain['id']}/lab-target", json=body).status_code == 422
+    assert api.post(f"/api/domains/{domain['id']}/offensive/authorize", json={k: v for k, v in body.items() if k == "operator"}).status_code == 422
+
+
+def test_marking_and_preflight_are_written_to_the_audit_log(api, monkeypatch):
+    domain = verified_domain(api, monkeypatch)
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
+    authorize(api, domain["id"], confirmed=False)
+    authorize(api, domain["id"], confirmed=True)
+
+    entries = audit(api, domain_id=domain["id"])
+
+    # newest first
+    assert [(e["action"], e["result"]) for e in entries] == [
+        ("authorization_checked", "allowed"),
+        ("authorization_checked", "refused"),
+        ("lab_target_set", "marked"),
+    ]
+    assert entries[1]["detail"] == NOT_CONFIRMED
+    assert {e["operator"] for e in entries} == {"noa"}
+    assert {e["domain_name"] for e in entries} == {"lab.badsecurityinc.be"}
+
+
+def test_a_dns_failure_is_audited_before_the_503(api, monkeypatch):
+    domain = verified_domain(api, monkeypatch)
+    api.put(f"/api/domains/{domain['id']}/lab-target", json={"operator": "noa", "lab_target": True})
+    fake_dns(monkeypatch, error=verification.VerificationLookupFailed("Timeout"))
+
+    assert authorize(api, domain["id"]).status_code == 503
+
+    [latest, *_] = audit(api, domain_id=domain["id"])
+    assert (latest["action"], latest["result"]) == ("authorization_checked", "refused")

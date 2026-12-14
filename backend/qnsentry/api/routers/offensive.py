@@ -1,20 +1,25 @@
-"""The offensive phase's API surface (#100, #101).
+"""The offensive phase's API surface (#100, #101, #107).
 
 Marking a lab target (by hand), the authorization preflight, and the offensive run itself:
-starting one (only with a human confirmation and a passing gate), following it, stopping it,
-and the global kill switch that stops every run at once.
+starting one (only with a human confirmation and a passing gate), approving each step before
+it runs, following it, stopping it, and the global kill switch that stops every run at once.
+
+Every one of these actions is written to the append-only audit log, refusals included, with
+the operator's name (#107). A refusal that ends in an HTTP error commits its audit entry
+first, so the error never loses the record of the attempt.
 """
 
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from kombu.exceptions import OperationalError as QueueUnavailable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from qnsentry.api.routers.domains import get_domain_or_404, record_present
 from qnsentry.api.schemas import (
+    AuditEntryOut,
     AuthorizationOut,
     DomainOut,
     KillSwitchOut,
@@ -22,10 +27,21 @@ from qnsentry.api.schemas import (
     OffensiveAuthorizeIn,
     OffensiveRunIn,
     OffensiveRunOut,
+    OperatorIn,
+    StepApprovalIn,
 )
-from qnsentry.db.models import Domain, OffensiveRun, OffensiveRunStatus
+from qnsentry.db.audit import record
+from qnsentry.db.models import (
+    ACTIVE_RUN_STATUSES,
+    AuditAction,
+    Domain,
+    OffensiveAuditEntry,
+    OffensiveRun,
+    OffensiveRunStatus,
+)
 from qnsentry.db.session import get_db
-from qnsentry.offensive.authorization import authorize_offensive
+from qnsentry.offensive.authorization import Authorization, authorize_offensive
+from qnsentry.offensive.chain import default_chain
 from qnsentry.offensive.executor import KILLED
 from qnsentry.offensive.scope import lab_url_allowed
 from qnsentry.worker.offensive import run_offensive
@@ -33,6 +49,12 @@ from qnsentry.worker.offensive import run_offensive
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["offensive"])
+
+
+def refuse(db: Session, status_code: int, message: str) -> HTTPException:
+    """Commit the audit entry of a refusal, then return the error to raise."""
+    db.commit()
+    return HTTPException(status_code, message)
 
 
 @router.put("/domains/{domain_id}/lab-target", response_model=DomainOut)
@@ -46,18 +68,61 @@ def set_lab_target(
     """
     domain = get_domain_or_404(db, domain_id)
     if payload.lab_target and payload.lab_url is not None and not lab_url_allowed(domain.name, payload.lab_url):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"{payload.lab_url} is not part of the lab {domain.name}, so it may not be attacked.",
-        )
+        message = f"{payload.lab_url} is not part of the lab {domain.name}, so it may not be attacked."
+        record(db, AuditAction.LAB_TARGET_SET, operator=payload.operator, domain=domain, result="refused", detail=message)
+        raise refuse(db, status.HTTP_422_UNPROCESSABLE_CONTENT, message)
     domain.lab_target = payload.lab_target
     # Unmarking also forgets where the lab was: a domain that is no longer a lab keeps nothing
     # an offensive run could aim at
     domain.lab_url = payload.lab_url if payload.lab_target else None
+    record(
+        db,
+        AuditAction.LAB_TARGET_SET,
+        operator=payload.operator,
+        domain=domain,
+        result="marked" if payload.lab_target else "unmarked",
+        detail=f"lab URL {domain.lab_url}" if domain.lab_url else "",
+    )
     db.commit()
     db.refresh(domain)
-    logger.info("Domain %s lab_target set to %s", domain.name, payload.lab_target)
+    logger.info("Domain %s lab_target set to %s by %s", domain.name, payload.lab_target, payload.operator)
     return domain
+
+
+def check_authorization(db: Session, domain: Domain, *, confirmed: bool) -> Authorization:
+    """The gate's verdict for `domain` now, with a fresh ownership check (#100).
+
+    The fresh check is done here, so the gate stays a pure decision. A client that pulled the
+    TXT record has its verification withdrawn exactly as a scan would (#48). A failed DNS
+    lookup raises the 503 of record_present.
+    """
+    # Only for a verified domain: an unverified domain is refused on "not verified" before the
+    # record ever matters, and this avoids a pointless DNS lookup (and its 503).
+    present = domain.verified and record_present(domain)
+
+    # Ask the gate while the domain still reads as verified, so a pulled record surfaces as
+    # OWNERSHIP_WITHDRAWN (the useful message), not the generic NOT_VERIFIED.
+    verdict = authorize_offensive(domain, record_present=present, operator_confirmed=confirmed)
+
+    # Then persist the withdrawal: a verified domain whose record is gone loses its
+    # verification, exactly like start_scan does, so the dashboard shows Verify again.
+    if domain.verified and not present:
+        domain.verified_at = None
+    if not verdict.authorized:
+        logger.warning("Offensive action refused for %s: %s", domain.name, verdict.reason)
+    return verdict
+
+
+def audited_check(
+    db: Session, domain: Domain, action: AuditAction, *, operator: str, confirmed: bool
+) -> Authorization:
+    """check_authorization, with a failed DNS lookup written to the audit log before its 503."""
+    try:
+        return check_authorization(db, domain, confirmed=confirmed)
+    except HTTPException as error:
+        record(db, action, operator=operator, domain=domain, result="refused", detail=error.detail)
+        db.commit()
+        raise
 
 
 @router.post("/domains/{domain_id}/offensive/authorize", response_model=AuthorizationOut)
@@ -66,38 +131,27 @@ def authorize(
 ) -> AuthorizationOut:
     """Ask the gate whether `domain_id` may be actively attacked right now (#100).
 
-    The caller (the offensive run of #101) calls this before the run and before every step.
-    The fresh ownership check is done here, so the gate stays a pure decision, and a client
-    that pulled the TXT record has its verification withdrawn exactly as a scan would (#48).
-    Returns 200 with authorized=true/false; any refusal is logged for the audit trail (#107).
+    Returns 200 with authorized=true/false; every answer is written to the audit log (#107).
     """
     domain = get_domain_or_404(db, domain_id)
-
-    # A fresh ownership check, but only for a verified domain: an unverified domain is refused
-    # on "not verified" before the record ever matters, and this avoids a pointless DNS lookup
-    # (and its 503) for a domain that could never be a target anyway.
-    present = domain.verified and record_present(domain)
-
-    # Ask the gate while the domain still reads as verified, so a pulled record surfaces as
-    # OWNERSHIP_WITHDRAWN (the useful message), not the generic NOT_VERIFIED.
-    decision = authorize_offensive(
-        domain, record_present=present, operator_confirmed=payload.confirmed
+    verdict = audited_check(
+        db, domain, AuditAction.AUTHORIZATION_CHECKED, operator=payload.operator, confirmed=payload.confirmed
     )
+    record(
+        db,
+        AuditAction.AUTHORIZATION_CHECKED,
+        operator=payload.operator,
+        domain=domain,
+        result="allowed" if verdict.authorized else "refused",
+        detail=verdict.reason,
+    )
+    db.commit()
+    return AuthorizationOut(authorized=verdict.authorized, reason=verdict.reason)
 
-    # Then persist the withdrawal: a verified domain whose record is gone loses its
-    # verification, exactly like start_scan does, so the dashboard shows Verify again.
-    if domain.verified and not present:
-        domain.verified_at = None
-        db.commit()
-    if not decision.authorized:
-        logger.warning(
-            "Offensive run refused for %s: %s", domain.name, decision.reason
-        )
-    return AuthorizationOut(authorized=decision.authorized, reason=decision.reason)
 
-
-# A run whose worker died stays queued or running forever; after this long it no longer blocks
-# a new run on the same domain (the chain takes seconds, a stuck run is stuck)
+# A run that was approved but whose worker died stays queued or running forever; after this
+# long it no longer blocks a new run on the same domain. A run waiting for a human never times
+# out: the operator stops it.
 RUN_TIMEOUT = timedelta(minutes=30)
 
 
@@ -118,49 +172,102 @@ def start_offensive_run(
 ) -> OffensiveRun:
     """Start an offensive run against a lab target (#101). Only a human starts one.
 
-    403 with the gate's reason when the attack is not authorized right now (the same fresh
-    ownership check as the preflight), 409 when the lab has no URL or a run is already active.
-    The worker asks the gate again before every step.
+    The run is created with its plan and waits for the approval of its first step (#107):
+    nothing is sent to the target yet. 403 with the gate's reason when the attack is not
+    authorized right now, 409 when the lab has no URL or a run is already active.
     """
-    verdict = authorize(domain_id, OffensiveAuthorizeIn(confirmed=payload.confirmed), db)
-    if not verdict.authorized:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, verdict.reason)
-
     domain = get_domain_or_404(db, domain_id)
+
+    def refused(status_code: int, message: str) -> HTTPException:
+        record(db, AuditAction.RUN_REFUSED, operator=payload.operator, domain=domain, result="refused", detail=message)
+        return refuse(db, status_code, message)
+
+    verdict = audited_check(
+        db, domain, AuditAction.RUN_REFUSED, operator=payload.operator, confirmed=payload.confirmed
+    )
+    if not verdict.authorized:
+        raise refused(status.HTTP_403_FORBIDDEN, verdict.reason)
     if not domain.lab_url:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Set the lab URL of this lab target before starting a run."
-        )
+        raise refused(status.HTTP_409_CONFLICT, "Set the lab URL of this lab target before starting a run.")
     # Checked again, not only when the URL was set: the rule may have become stricter since
     if not lab_url_allowed(domain.name, domain.lab_url):
-        raise HTTPException(
+        raise refused(
             status.HTTP_403_FORBIDDEN,
             f"{domain.lab_url} is not part of the lab {domain.name}, so it may not be attacked.",
         )
 
     started = datetime.now(UTC)
     for active in (run for run in domain.offensive_runs if run.active):
-        if active.created_at >= started - RUN_TIMEOUT:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "An offensive run is already active for this domain."
+        if active.status == OffensiveRunStatus.AWAITING_APPROVAL or active.created_at >= started - RUN_TIMEOUT:
+            raise refused(
+                status.HTTP_409_CONFLICT, "An offensive run is already active for this domain. Stop it first."
             )
         active.finish(OffensiveRunStatus.FAILED, "The run did not finish in time.")
 
-    run = OffensiveRun(domain=domain, target_url=domain.lab_url, confirmed_at=started)
+    plan = [{"name": step.name, "technique": step.technique} for step in default_chain()]
+    run = OffensiveRun(
+        domain=domain, target_url=domain.lab_url, confirmed_at=started, started_by=payload.operator, plan=plan
+    )
     db.add(run)
+    db.flush()  # the run's id, for the audit entry
+    record(
+        db, AuditAction.RUN_STARTED, operator=payload.operator, run=run, result="allowed",
+        detail=f"{len(plan)} planned steps; each waits for approval",
+    )
     db.commit()
     db.refresh(run)
-    logger.warning("Offensive run %s started against %s (%s)", run.id, domain.name, run.target_url)
+    logger.warning("Offensive run %s started against %s by %s", run.id, run.target_url, payload.operator)
+    return run
+
+
+@router.post("/offensive/runs/{run_id}/approve", response_model=OffensiveRunOut)
+def approve_step(run_id: int, payload: StepApprovalIn, db: Session = Depends(get_db)) -> OffensiveRun:
+    """A human approves the run's next step, which is then queued for the worker (#107).
+
+    409 when the run is not waiting for an approval, or when `step` is not the step it waits
+    for. The worker still asks the gate and the kill switch before it executes the step.
+    """
+    run = get_run_or_404(db, run_id)
+
+    def refused(message: str) -> HTTPException:
+        record(db, AuditAction.STEP_REFUSED, operator=payload.operator, run=run, result="refused", detail=message)
+        return refuse(db, status.HTTP_409_CONFLICT, message)
+
+    if run.status == OffensiveRunStatus.AWAITING_APPROVAL and run.kill_requested_at is not None:
+        # The kill switch was pressed while the last step ran: never approve past it
+        run.finish(OffensiveRunStatus.STOPPED, KILLED)
+        raise refused(KILLED)
+    pending = run.pending_step
+    if pending is None:
+        raise refused(f"The run is {run.status.value}, not waiting for an approval.")
+    if payload.step != pending["index"]:
+        raise refused(f"Step {payload.step} is not the step that waits for approval (step {pending['index']}).")
+
+    run.status = OffensiveRunStatus.QUEUED
+    run.approved_by = payload.operator
+    record(
+        db, AuditAction.STEP_APPROVED, operator=payload.operator, run=run, technique=pending["technique"],
+        result="allowed", detail=f"step {pending['index']}: {pending['name']}",
+    )
+    db.commit()
+    logger.warning("Offensive run %s: step %s approved by %s", run.id, pending["index"], payload.operator)
 
     try:
         run_offensive.delay(run.id)
     except QueueUnavailable as error:
         logger.exception("Could not queue offensive run %s", run.id)
-        run.finish(OffensiveRunStatus.FAILED, "The run could not be queued.")
+        # Nothing ran: the step waits for an approval again
+        run.status = OffensiveRunStatus.AWAITING_APPROVAL
+        run.approved_by = None
+        record(
+            db, AuditAction.STEP_REFUSED, operator=payload.operator, run=run, technique=pending["technique"],
+            result="refused", detail="The approved step could not be queued.",
+        )
         db.commit()
         raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "The run could not be queued. Try again later."
+            status.HTTP_503_SERVICE_UNAVAILABLE, "The step could not be queued. Approve it again later."
         ) from error
+    db.refresh(run)
     return run
 
 
@@ -175,39 +282,57 @@ def get_offensive_run(run_id: int, db: Session = Depends(get_db)) -> OffensiveRu
     return get_run_or_404(db, run_id)
 
 
-def request_stop(run: OffensiveRun, at: datetime) -> bool:
-    """Stop `run`; True when it was active. A queued run ends now, a running one before its next step."""
+def request_stop(db: Session, run: OffensiveRun, at: datetime, *, operator: str, detail: str) -> bool:
+    """Stop `run`; True when it was active.
+
+    A run waiting for approval or queued ends now (nothing is being sent to the target); a
+    running one before its next step, and its current step is the last.
+    """
     if not run.active:
         return False
     if run.kill_requested_at is None:
         run.kill_requested_at = at
-    if run.status == OffensiveRunStatus.QUEUED:
-        # Nothing was sent to the target yet; the worker will not claim a stopped run
+    if run.status in (OffensiveRunStatus.AWAITING_APPROVAL, OffensiveRunStatus.QUEUED):
+        # The worker will not claim a stopped run
         run.finish(OffensiveRunStatus.STOPPED, KILLED)
+    record(db, AuditAction.RUN_STOPPED, operator=operator, run=run, result="stopped", detail=detail)
     return True
 
 
 @router.post("/offensive/runs/{run_id}/stop", response_model=OffensiveRunOut)
-def stop_offensive_run(run_id: int, db: Session = Depends(get_db)) -> OffensiveRun:
+def stop_offensive_run(run_id: int, payload: OperatorIn, db: Session = Depends(get_db)) -> OffensiveRun:
     """Stop one run. Stopping a run that already ended changes nothing."""
     run = get_run_or_404(db, run_id)
-    if request_stop(run, datetime.now(UTC)):
-        logger.warning("Offensive run %s stopped by the operator", run.id)
+    if request_stop(db, run, datetime.now(UTC), operator=payload.operator, detail="stopped by the operator"):
+        logger.warning("Offensive run %s stopped by %s", run.id, payload.operator)
     db.commit()
     db.refresh(run)
     return run
 
 
 @router.post("/offensive/kill", response_model=KillSwitchOut)
-def kill_switch(db: Session = Depends(get_db)) -> KillSwitchOut:
+def kill_switch(payload: OperatorIn, db: Session = Depends(get_db)) -> KillSwitchOut:
     """The global kill switch (docs 12.7): stop every active offensive run, on every domain."""
     at = datetime.now(UTC)
-    active = db.scalars(
-        select(OffensiveRun).where(
-            OffensiveRun.status.in_([OffensiveRunStatus.QUEUED, OffensiveRunStatus.RUNNING])
-        )
-    ).all()
-    stopped = sum(request_stop(run, at) for run in active)
+    active = db.scalars(select(OffensiveRun).where(OffensiveRun.status.in_(ACTIVE_RUN_STATUSES))).all()
+    stopped = sum(request_stop(db, run, at, operator=payload.operator, detail="kill switch") for run in active)
+    record(db, AuditAction.KILL_SWITCH, operator=payload.operator, result="stopped", detail=f"{stopped} run(s) stopped")
     db.commit()
-    logger.warning("Kill switch: %s offensive run(s) stopped", stopped)
+    logger.warning("Kill switch by %s: %s offensive run(s) stopped", payload.operator, stopped)
     return KillSwitchOut(stopped=stopped)
+
+
+@router.get("/offensive/audit", response_model=list[AuditEntryOut])
+def audit_log(
+    domain_id: int | None = None,
+    run_id: int | None = None,
+    limit: int = Query(default=200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+) -> list[OffensiveAuditEntry]:
+    """The offensive audit log, newest first, optionally for one domain or one run (#107)."""
+    query = select(OffensiveAuditEntry).order_by(OffensiveAuditEntry.id.desc()).limit(limit)
+    if domain_id is not None:
+        query = query.where(OffensiveAuditEntry.domain_id == domain_id)
+    if run_id is not None:
+        query = query.where(OffensiveAuditEntry.run_id == run_id)
+    return list(db.scalars(query))

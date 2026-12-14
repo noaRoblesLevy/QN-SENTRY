@@ -30,11 +30,37 @@ class ModuleStatus(StrEnum):
 
 
 class OffensiveRunStatus(StrEnum):
-    QUEUED = "queued"
+    # Waiting for a human to approve the next step (#107); every step waits here first
+    AWAITING_APPROVAL = "awaiting_approval"
+    QUEUED = "queued"  # the next step is approved and waits for a worker
     RUNNING = "running"
     COMPLETED = "completed"  # every step ran
     STOPPED = "stopped"  # the kill switch, the gate or an unreachable target ended it early
     FAILED = "failed"  # the run itself broke (not a step: a failed step is a normal result)
+
+
+# A run in one of these blocks a new run on the same domain and is stopped by the kill switch
+ACTIVE_RUN_STATUSES = (
+    OffensiveRunStatus.AWAITING_APPROVAL,
+    OffensiveRunStatus.QUEUED,
+    OffensiveRunStatus.RUNNING,
+)
+
+
+class AuditAction(StrEnum):
+    """What an offensive audit entry records (#107, docs 12.9)."""
+
+    LAB_TARGET_SET = "lab_target_set"
+    AUTHORIZATION_CHECKED = "authorization_checked"  # the preflight
+    RUN_STARTED = "run_started"
+    RUN_REFUSED = "run_refused"  # a start that was refused, for any reason
+    STEP_APPROVED = "step_approved"
+    STEP_REFUSED = "step_refused"  # an approval that was refused (wrong step, run not waiting)
+    STEP_EXECUTED = "step_executed"
+    STEP_BLOCKED = "step_blocked"  # the gate or the kill switch stopped a step in the worker
+    RUN_STOPPED = "run_stopped"
+    KILL_SWITCH = "kill_switch"
+    RUN_FINISHED = "run_finished"
 
 
 class Severity(StrEnum):
@@ -316,12 +342,22 @@ class OffensiveRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"))
     status: Mapped[OffensiveRunStatus] = mapped_column(
-        enum_column(OffensiveRunStatus), default=OffensiveRunStatus.QUEUED
+        enum_column(OffensiveRunStatus), default=OffensiveRunStatus.AWAITING_APPROVAL
     )
     # The domain's lab_url when the run started: what this run attacked, even if it changes later
     target_url: Mapped[str] = mapped_column(Text)
     # When the operator confirmed the attack; a run cannot exist without it
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Who started the run, and who approved the step that runs now (#107). There is no login
+    # yet, so this is the name the operator gives with every offensive action.
+    started_by: Mapped[str] = mapped_column(String(100))
+    approved_by: Mapped[str | None] = mapped_column(String(100))
+    # The steps the run will execute, as shown to the operator: [{"name", "technique"}]. Stored
+    # with the run, so what a human approves is exactly what the worker executes (#107), also
+    # once the AI planner (#103) makes a different plan per run.
+    plan: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    # Index in `plan` of the step that waits for approval or runs now
+    next_step: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     # Set by the kill switch; the worker stops before its next step
     kill_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Why the run ended early (kill switch, gate refusal, unreachable target); null when completed
@@ -339,7 +375,14 @@ class OffensiveRun(Base):
 
     @property
     def active(self) -> bool:
-        return self.status in (OffensiveRunStatus.QUEUED, OffensiveRunStatus.RUNNING)
+        return self.status in ACTIVE_RUN_STATUSES
+
+    @property
+    def pending_step(self) -> dict | None:
+        """The planned step a human must approve now; None unless the run waits for that."""
+        if self.status != OffensiveRunStatus.AWAITING_APPROVAL or self.next_step >= len(self.plan):
+            return None
+        return {"index": self.next_step, **self.plan[self.next_step]}
 
     def finish(self, status: OffensiveRunStatus, reason: str | None = None) -> None:
         self.status = status
@@ -364,3 +407,34 @@ class OffensiveStep(Base):
     )
 
     run: Mapped[OffensiveRun] = relationship(back_populates="steps")
+
+
+class OffensiveAuditEntry(Base):
+    """One entry of the append-only offensive audit log (#107, docs 12.8 and 12.9).
+
+    Every offensive action is written here: what, who, against which target, when, and the
+    result, refusals included. It is a safety control and demo material, so it must outlive
+    what it describes: no foreign keys (deleting a domain or run never deletes its history; the
+    ids and the domain name are copied in), and the database itself refuses UPDATE, DELETE and
+    TRUNCATE on the table (a trigger, migration 0008).
+    """
+
+    __tablename__ = "offensive_audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    action: Mapped[AuditAction] = mapped_column(enum_column(AuditAction))
+    # The name the operator gave; "worker" for what the worker did on an operator's approval
+    operator: Mapped[str] = mapped_column(String(100))
+    domain_id: Mapped[int | None]
+    domain_name: Mapped[str | None] = mapped_column(String(253))
+    run_id: Mapped[int | None]
+    # The URL attacked, when there was one
+    target: Mapped[str | None] = mapped_column(Text)
+    # The ATT&CK technique of the step concerned, e.g. T1190
+    technique: Mapped[str | None] = mapped_column(String(20))
+    # allowed, refused, succeeded, failed, stopped, completed
+    result: Mapped[str] = mapped_column(String(20))
+    detail: Mapped[str] = mapped_column(Text, default="")
