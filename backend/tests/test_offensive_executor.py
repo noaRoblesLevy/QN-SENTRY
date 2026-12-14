@@ -114,3 +114,28 @@ def test_run_tool_missing_binary():
 def test_run_tool_timeout():
     with pytest.raises(RuntimeError, match="did not finish"):
         run_tool([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.5)
+
+
+def test_results_carry_the_planned_step_name():
+    # Regression: an exploit's own name ("data exfiltration") differed from the plan's ("data
+    # extraction"), so the planner never saw the step as tried and offered it again forever.
+    step = Step("SQL injection data extraction", "T1190", lambda target: StepResult(
+        step="SQL injection data exfiltration", technique="T1190", success=True, evidence="ok"))
+
+    outcome = execute([step], Target("http://lab"), authorize=always_allowed)
+
+    assert outcome.results[0].step == "SQL injection data extraction"
+
+
+def test_after_a_full_catalog_run_the_planner_offers_nothing():
+    # Every catalog step, run through the executor with its real exploit name, counts as tried
+    from qnsentry.offensive.chain import catalog
+    from qnsentry.offensive.planner import StepFact, allowed_next_steps
+
+    entries = catalog()
+    fake = [Step(e.step.name, e.step.technique, lambda target, t=e.step.technique: StepResult(
+        step="an exploit's own name", technique=t, success=True, evidence="ok")) for e in entries]
+    outcome = execute(fake, Target("http://lab"), authorize=always_allowed)
+    history = [StepFact(r.step, r.technique, r.success, r.evidence) for r in outcome.results]
+
+    assert allowed_next_steps(entries, history) == []

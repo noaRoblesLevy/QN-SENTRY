@@ -19,7 +19,7 @@ the same subprocess pattern the scan modules use (attack_surface/ports.py).
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from qnsentry.offensive.authorization import Authorization
 from qnsentry.offensive.exploits.base import StepResult
@@ -103,6 +103,10 @@ def execute(
             result = step.run(target)
         except Exception as error:  # a broken step is a failed step, never a crashed run
             result = StepResult.failed(step.name, step.technique, f"the step raised an error: {error}")
+        # The planned step's name is the one name of a step: the exploit functions use their own,
+        # longer names, and a stored result under another name than the plan made the planner
+        # offer the same step again ("tried" never matched), looping a run.
+        result = replace(result, step=step.name)
         outcome.results.append(result)
         on_result(result)
         if result.success:
