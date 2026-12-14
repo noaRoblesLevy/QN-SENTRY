@@ -15,6 +15,11 @@ catalog; a human approves each step; an **executor** runs it against the lab beh
 **authorization gate**; every step is stored, mapped to MITRE ATT&CK, and turned into a
 report. All of this is in place today.
 
+How it all works, including the AI planner, is explained for a reader new to the project in
+[chapter 8 of the final report](../report/report.md#8-offensive-phase-how-the-active-module-works),
+with an architecture drawing, a sequence drawing of one run, the run states and the planner's
+decision flow.
+
 ## 13.2 Done
 
 Each slice is merged on `main` with its tests green.

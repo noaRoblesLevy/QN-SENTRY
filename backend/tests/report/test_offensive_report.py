@@ -2,10 +2,12 @@
 
 import io
 from datetime import UTC, datetime
+from pathlib import Path
 
 from pypdf import PdfReader
 
 from qnsentry.offensive import attack
+from qnsentry.report import how_it_works
 from qnsentry.report.offensive import OffensiveReportData, OffensiveStepRow, build_offensive_report
 
 FULL_CHAIN = [
@@ -169,3 +171,38 @@ def test_every_known_technique_maps_to_a_real_kill_chain_stage():
         assert tech.id in attack.TECHNIQUES
         assert tech.kill_chain in attack.KILL_CHAIN
         assert tech.name and tech.tactic and tech.remediation
+
+
+def images_in(pdf: bytes) -> int:
+    reader = PdfReader(io.BytesIO(pdf))
+    return sum(len(page.images) for page in reader.pages)
+
+
+def test_appendix_explains_how_the_engagement_works_with_the_four_drawings():
+    pdf = build_offensive_report(run(FULL_CHAIN))
+    text = text_of(pdf)
+
+    assert "Appendix: how this engagement works" in text
+    for title in ("The architecture", "The flow of one run", "The states of a run", "How the AI planner chooses a step"):
+        assert title in text
+    assert "qwen2.5:7b" in text and "rule planner" in text
+    assert "Five safety layers" in text
+    # The four drawings are embedded as images, not only mentioned
+    assert images_in(pdf) == 4
+
+
+def test_a_run_with_no_steps_still_explains_how_it_works():
+    pdf = build_offensive_report(run([]))
+
+    assert "Appendix: how this engagement works" in text_of(pdf)
+    assert images_in(pdf) == 4
+
+
+def test_drawings_in_the_backend_match_the_report_exports():
+    # The Docker images only get backend/, so the PDF drawings are a copy of docs/report/img
+    repo = Path(__file__).resolve().parents[3]
+    for name in (how_it_works.ARCHITECTURE, how_it_works.SEQUENCE, how_it_works.RUN_STATES, how_it_works.PLANNER):
+        exported = repo / "docs" / "report" / "img" / name
+        if exported.exists():
+            assert how_it_works.diagram_path(name).read_bytes() == exported.read_bytes(), name
+        assert how_it_works.diagram_path(name).exists(), name

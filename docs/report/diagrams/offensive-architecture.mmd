@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph qn["QN-Sentry stack (Docker network qn-sentry_default)"]
+        dash["dashboard<br/>(operator's browser)"]
+        api["api (FastAPI)<br/>start, approve, stop, report"]
+        redis[("Redis<br/>queue")]
+        worker["worker (Celery)<br/>one approved step per job"]
+        db[("PostgreSQL<br/>runs, steps,<br/>append-only audit log")]
+        ollama["ollama: local AI planner<br/>qwen2.5:7b"]
+        gate{{"Gate + scope check<br/>before every step"}}
+    end
+
+    dns[("Public DNS<br/>ownership TXT record,<br/>looked up per step")]
+
+    subgraph lab["Lab we own (testenv/vm)"]
+        subgraph edge["network edge"]
+            vuln["vuln-app: dev portal<br/>reachable only through the gate"]
+        end
+        subgraph internal["network internal: no internet"]
+            ih["internal-host<br/>reachable only by pivoting"]
+        end
+    end
+
+    dash --> api
+    api --> redis --> worker
+    api --> db
+    worker --> db
+    api -.-> ollama
+    worker -.-> ollama
+    api --> gate
+    worker --> gate
+    worker --> dns
+    gate ==> vuln
+    vuln ==> ih

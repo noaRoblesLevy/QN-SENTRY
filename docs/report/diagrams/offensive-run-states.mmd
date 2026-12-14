@@ -1,0 +1,14 @@
+stateDiagram-v2
+    [*] --> awaiting_approval: start (gate passed, planner chose step 0)
+    awaiting_approval --> queued: operator approves step n
+    queued --> awaiting_approval: queue unavailable (503), nothing ran
+    queued --> running: worker claims the job
+    running --> awaiting_approval: step stored, planner chose the next step
+    running --> completed: planner stops or no step is left
+    running --> stopped: gate refused, kill switch, target unreachable
+    awaiting_approval --> stopped: stop or kill switch
+    queued --> stopped: stop or kill switch
+    running --> failed: crash, worker died, plan changed
+    completed --> [*]
+    stopped --> [*]
+    failed --> [*]

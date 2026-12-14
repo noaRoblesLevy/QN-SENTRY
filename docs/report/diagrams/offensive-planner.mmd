@@ -1,0 +1,14 @@
+flowchart TD
+    cand["Code: allowed next steps<br/>each step once, pivot after foothold"]
+    cand --> empty{"Candidates left?"}
+    empty -- "no" --> done(["Run completed"])
+    empty -- "yes" --> configured{"Ollama configured?"}
+    configured -- "no" --> rules["Rule planner:<br/>next in kill-chain order"]
+    configured -- "yes" --> model["Local model qwen2.5:7b<br/>findings + history + numbered candidates<br/>JSON, temperature 0"]
+    model --> parse{"Valid answer?"}
+    parse -- "candidate n" --> chosen["Step n + justification"]
+    parse -- "stop" --> done
+    parse -- "invalid, timeout,<br/>unreachable" --> rules
+    rules --> human
+    chosen --> human
+    human(["A human approves it before it runs"])

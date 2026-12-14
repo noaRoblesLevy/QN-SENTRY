@@ -9,6 +9,7 @@
 ## Report
 
 - [Final report (draft)](report/report.md): the report of section 9.2, written alongside the project
+- [Chapter 8: how the offensive phase works](report/report.md#8-offensive-phase-how-the-active-module-works): architecture, the AI planner, the flow of a run and its safety layers, with drawings (PNG and SVG in `report/img/`, Mermaid sources in `report/diagrams/`)
 
 ## Project overview
 
