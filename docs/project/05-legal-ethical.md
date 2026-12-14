@@ -71,7 +71,8 @@ The test environment (#2, chapter 4) deliberately contains weaknesses. It is bui
 | All people, email addresses, documents and breaches are made up, and the breaches have clearly fictitious names (ExampleShop, PretendSpamList) | No real person's data is processed |
 | The lookalike page on `badsecuritylnc.be` has no form or input at all and states it is a test | It can never collect credentials |
 | The MX record of `badsecuritylnc.be` points to `mail.badsecuritylnc.be`, a host name that does not exist | The lookalike cannot actually receive or send mail |
-| Exposed services on the VM are decoys (a fake SSH banner, a login page that always fails) running up-to-date software. Planned: the VM is not deployed yet (#2) | Nothing genuinely vulnerable is on the internet |
+| Exposed services on the VM are decoys (a fake SSH banner, a login page that always fails) running up-to-date software (VM online since #98) | Nothing genuinely vulnerable is on the open internet |
+| The genuinely exploitable services of the offensive phase (#99) are bound to `127.0.0.1` locally, reachable on the VM only from the operator's own address through a firewall, and the internal pivot host is never published | An outsider cannot reach the planted weaknesses, so the lab cannot be abused as a foothold (5.7) |
 | The deliberately weak SPF (`+all`) and DMARC (`p=none`) are only on our own fictitious domain, which has no users | Someone could send spoofed mail "from" `badsecurityinc.be`, but it misleads no real organisation |
 | After the project, the weak records, the lookalike domain, the Vercel projects and the VM are removed (checklist: #61) | The weaknesses do not stay online longer than needed |
 
@@ -88,3 +89,49 @@ The test environment (#2, chapter 4) deliberately contains weaknesses. It is bui
 ## 5.6 Business Context: NIS2
 
 The Belgian NIS2 law requires organisations in scope, including many SMEs in critical supply chains, to take appropriate cybersecurity risk management measures. An external exposure assessment such as QN-Sentry supports these organisations in identifying risks and in demonstrating that they actively manage them.
+
+## 5.7 The Active Phase (Offensive Security)
+
+In the Cybersecurity course QN-Sentry goes beyond reconnaissance: it exploits weaknesses, gains
+a shell, escalates privileges and pivots (chapter 12). Section 5.2 ("never exploits") stays true
+for the scan modules; this section covers the new offensive module, and only it.
+
+**Legal basis.** Belgian criminal law punishes accessing or staying in a computer system
+*without authorization*, and exceeding one's authorization, including the attempt (Criminal Code
+art. 550bis); damaging or altering data in a system (art. 550ter) and computer fraud (art.
+504quater) are separate offences. The common element is the absence of authorization by the
+person entitled to the system. The offensive phase therefore attacks only systems the team owns
+and runs itself: the lab containers in `testenv/vm/` on our own Google Cloud project, under our
+own domain. The owner of the system and the attacker are the same people, and they authorize it
+in writing in the rules of engagement (chapter 14). Belgium also has a legal framework for
+ethical hacking of systems of *others* in good faith, with conditions and a report to the Centre
+for Cybersecurity Belgium; QN-Sentry does **not** rely on it, because it never touches a system
+of others. The same reasoning applies to the provider terms (Google Cloud Acceptable Use
+Policy): we attack only our own resources.
+
+**What changes compared to the passive phase.**
+
+| | Passive phase (5.1, 5.2) | Active phase |
+|---|---|---|
+| Targets | Domains of clients that verified ownership | Only domains marked as lab target that the team itself owns |
+| Contact | Reading public information, normal visits, a gentle port scan | Exploits that change behaviour: SQL injection, command execution, privilege escalation |
+| Who decides | The user starts a scan, modules run on their own | A human starts the run and approves every single step |
+| Record | Scan context | Append-only audit log of every action and refusal |
+| Data | Real business addresses possible (5.3) | Only fictitious data; the lab holds nothing real to steal |
+
+**Safeguards.** Enforced in code, listed with their components in 14.4: the `lab_target` flag
+and the authorization gate re-checked before every step, the scope check on the attacked URL,
+human approval per step, the append-only audit log, the kill switch, and an AI planner that can
+only choose from a fixed catalog. Organisational: the rules of engagement (chapter 14), the
+Statement of Work for the lecturer, and the teardown after the course (#61).
+
+**Why the platform refuses real companies, even with their permission.** A real engagement
+needs a signed contract with scope, period, contacts and liability, and usually insurance.
+QN-Sentry has no workflow for that, so the gate makes a non-lab target impossible rather than
+merely discouraged. Turning the module into a commercial service would first need that contract
+workflow; this is a known limitation, not an oversight.
+
+**Ethics.** The exploits are not published as a tool against third parties: they are bound to
+the planted weaknesses of our own lab (fixed paths and parameters) and run only through the
+gate. Every report pairs each attack step with its remediation and its detection (chapter 15
+and the defender view, #109), so the outcome is a defence, not a recipe.

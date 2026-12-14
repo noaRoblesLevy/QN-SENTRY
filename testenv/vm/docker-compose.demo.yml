@@ -1,0 +1,25 @@
+# Local end-to-end demo of the offensive phase (#110, docs 16): lets the QN-Sentry worker reach
+# the vulnerable lab without publishing anything.
+#
+# The worker runs in the QN-Sentry stack's network, so it cannot reach the lab's 127.0.0.1:8082
+# on the host. This overlay also attaches the dev portal to that network under the name
+# dev.badsecurityinc.be, the lab's own subdomain. The run's lab URL is then
+# http://dev.badsecurityinc.be:8000, which passes the scope check (a subdomain of the lab domain)
+# and resolves, inside Docker only, to the lab container. Nothing new is published on the host,
+# and internal-host stays on the internal network only.
+#
+# Start the QN-Sentry stack first (it creates the network qn-sentry_default), then:
+#   cd testenv/vm
+#   docker compose -f docker-compose.vuln.yml -f docker-compose.demo.yml up -d --build
+services:
+  vuln-app:
+    networks:
+      edge:
+      internal:
+      qnsentry:
+        aliases: [dev.badsecurityinc.be]
+
+networks:
+  qnsentry:
+    name: qn-sentry_default
+    external: true
