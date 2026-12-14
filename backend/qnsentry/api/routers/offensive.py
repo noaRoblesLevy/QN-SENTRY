@@ -12,7 +12,7 @@ first, so the error never loses the record of the attempt.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from kombu.exceptions import OperationalError as QueueUnavailable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -44,6 +44,7 @@ from qnsentry.offensive.authorization import Authorization, authorize_offensive
 from qnsentry.offensive.chain import default_chain
 from qnsentry.offensive.executor import KILLED
 from qnsentry.offensive.scope import lab_url_allowed
+from qnsentry.report.offensive import OffensiveReportData, OffensiveStepRow, build_offensive_report
 from qnsentry.worker.offensive import run_offensive
 
 logger = logging.getLogger(__name__)
@@ -336,3 +337,44 @@ def audit_log(
     if run_id is not None:
         query = query.where(OffensiveAuditEntry.run_id == run_id)
     return list(db.scalars(query))
+
+
+@router.get(
+    "/offensive/runs/{run_id}/report.pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "The offensive report"}},
+)
+def get_offensive_report(run_id: int, db: Session = Depends(get_db)) -> Response:
+    """PDF offensive engagement report of a run: the attack chain, the ATT&CK mapping and the
+    per-step remediation (#106)."""
+    run = get_run_or_404(db, run_id)
+    if run.active:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "The report is available when the run has finished."
+        )
+    pdf = build_offensive_report(offensive_report_data(run))
+    filename = f"qn-sentry-offensive-{run.domain.name}-run-{run.id}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def offensive_report_data(run: OffensiveRun) -> OffensiveReportData:
+    return OffensiveReportData(
+        client=run.domain.client.name,
+        domain=run.domain.name,
+        target_url=run.target_url,
+        run_id=run.id,
+        status=run.status.value,
+        started_by=run.started_by,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        generated_at=datetime.now(UTC),
+        steps=[
+            OffensiveStepRow(step=s.step, technique=s.technique, success=s.success, evidence=s.evidence)
+            for s in run.steps
+        ],
+        stopped_reason=run.stopped_reason,
+    )
