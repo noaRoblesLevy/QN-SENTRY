@@ -41,11 +41,10 @@ from qnsentry.db.models import (
 )
 from qnsentry.db.session import get_db
 from qnsentry.offensive.authorization import Authorization, authorize_offensive
-from qnsentry.offensive.chain import default_chain
 from qnsentry.offensive.executor import KILLED
 from qnsentry.offensive.scope import lab_url_allowed
 from qnsentry.report.offensive import OffensiveReportData, OffensiveStepRow, build_offensive_report
-from qnsentry.worker.offensive import run_offensive
+from qnsentry.worker.offensive import plan_next_step, record_plan, run_offensive
 
 logger = logging.getLogger(__name__)
 
@@ -173,8 +172,9 @@ def start_offensive_run(
 ) -> OffensiveRun:
     """Start an offensive run against a lab target (#101). Only a human starts one.
 
-    The run is created with its plan and waits for the approval of its first step (#107):
-    nothing is sent to the target yet. 403 with the gate's reason when the attack is not
+    The planner (#103) chooses the first step; the run is created with it and waits for its
+    approval (#107): nothing is sent to the target yet. With an Ollama model configured this
+    request waits for the model (at most OLLAMA_TIMEOUT_SECONDS, then the rule planner chooses). 403 with the gate's reason when the attack is not
     authorized right now, 409 when the lab has no URL or a run is already active.
     """
     domain = get_domain_or_404(db, domain_id)
@@ -205,16 +205,21 @@ def start_offensive_run(
             )
         active.finish(OffensiveRunStatus.FAILED, "The run did not finish in time.")
 
-    plan = [{"name": step.name, "technique": step.technique} for step in default_chain()]
+    # The planner (#103) chooses the first step now and every next one after the step before it
+    decision = plan_next_step(domain, domain.lab_url, [])
+    if decision.step is None:
+        raise refused(status.HTTP_409_CONFLICT, f"The planner chose no first step: {decision.justification}")
     run = OffensiveRun(
-        domain=domain, target_url=domain.lab_url, confirmed_at=started, started_by=payload.operator, plan=plan
+        domain=domain, target_url=domain.lab_url, confirmed_at=started, started_by=payload.operator,
+        plan=[decision.plan_entry()],
     )
     db.add(run)
-    db.flush()  # the run's id, for the audit entry
+    db.flush()  # the run's id, for the audit entries
     record(
         db, AuditAction.RUN_STARTED, operator=payload.operator, run=run, result="allowed",
-        detail=f"{len(plan)} planned steps; each waits for approval",
+        detail="the planner chooses each step; each waits for approval",
     )
+    record_plan(db, decision, operator=payload.operator, run=run)
     db.commit()
     db.refresh(run)
     logger.warning("Offensive run %s started against %s by %s", run.id, run.target_url, payload.operator)

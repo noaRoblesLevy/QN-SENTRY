@@ -14,6 +14,11 @@ module supplies the live facts for both:
   ownership record, so a pulled record or a cleared lab_target stops the run.
 
 The step result is stored the moment the step ends, and every outcome goes to the audit log.
+
+After the step the planner (#103) chooses the next one from the scan findings and the results so
+far, and it is appended to the run's plan for a human to approve, or the planner ends the run.
+The plan therefore grows by one step at a time, and what a human approves is still exactly the
+step the worker runs.
 """
 
 import logging
@@ -25,14 +30,17 @@ from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from qnsentry import verification
+from qnsentry.config import settings
 from qnsentry.db import models
 from qnsentry.db.audit import WORKER, record
 from qnsentry.db.models import AuditAction, OffensiveRunStatus
 from qnsentry.db.session import SessionLocal
 from qnsentry.offensive.authorization import Authorization, authorize_offensive
-from qnsentry.offensive.chain import default_chain
+from qnsentry.offensive.chain import catalog, default_chain, step_named
 from qnsentry.offensive.executor import KILLED, Step, Target, execute
 from qnsentry.offensive.exploits.base import StepResult
+from qnsentry.offensive.ollama import OllamaModel
+from qnsentry.offensive.planner import FindingFact, PlanDecision, PlannerModel, StepFact, plan_next
 from qnsentry.worker.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -120,15 +128,58 @@ def loot_of(run: models.OffensiveRun) -> dict:
     return loot
 
 
+def findings_of(domain: models.Domain) -> list[FindingFact]:
+    """The findings of the domain's newest finished scan (a scan has a risk score once it ends)."""
+    scan = next((scan for scan in domain.scans if scan.risk_score is not None), None)
+    if scan is None:
+        return []
+    return [FindingFact(str(f.severity), f.module, f.title, f.asset) for f in scan.findings]
+
+
+def history_of(run: models.OffensiveRun) -> list[StepFact]:
+    return [StepFact(s.step, s.technique, s.success, s.evidence) for s in run.steps]
+
+
+def planner_model() -> PlannerModel | None:
+    """The configured Ollama model, or None for the rule planner (#108)."""
+    if not settings.ollama_url:
+        return None
+    return OllamaModel(settings.ollama_url, settings.ollama_model, timeout=settings.ollama_timeout_seconds)
+
+
+def plan_next_step(domain: models.Domain, target_url: str, history: list[StepFact]) -> PlanDecision:
+    """The planner's next step for a run against `target_url` of `domain` (#103)."""
+    return plan_next(catalog(), findings_of(domain), history, target=target_url, model=planner_model())
+
+
+def plan_for_run(run: models.OffensiveRun) -> PlanDecision:
+    return plan_next_step(run.domain, run.target_url, history_of(run))
+
+
+def record_plan(db: Session, decision: PlanDecision, *, operator: str, run: models.OffensiveRun) -> None:
+    """Write the planner's choice, and why, to the audit log (the caller commits)."""
+    detail = f"{decision.planner}: "
+    detail += f"{decision.step.name}. " if decision.step else "end the run. "
+    detail += decision.justification
+    if decision.note:
+        detail += f" ({decision.note})"
+    record(
+        db,
+        AuditAction.STEP_PLANNED,
+        operator=operator,
+        run=run,
+        technique=decision.step.technique if decision.step else None,
+        result="planned" if decision.step else "end",
+        detail=detail,
+    )
+
+
 def planned_step(run: models.OffensiveRun, steps: list[Step]) -> Step | None:
-    """The step at run.next_step, but only if it is exactly the step the human approved."""
-    index = run.next_step
-    if index >= len(steps) or index >= len(run.plan):
+    """The catalog step at run.next_step of the plan, but only if it is exactly the step the human approved."""
+    if run.next_step >= len(run.plan):
         return None
-    step, shown = steps[index], run.plan[index]
-    if (step.name, step.technique) != (shown.get("name"), shown.get("technique")):
-        return None
-    return step
+    shown = run.plan[run.next_step]
+    return step_named(steps, shown.get("name"), shown.get("technique"))
 
 
 def run_approved_step(
@@ -137,8 +188,10 @@ def run_approved_step(
     steps: list[Step],
     *,
     lookup: Callable[[models.Domain], bool] = record_present,
+    plan: Callable[[models.OffensiveRun], PlanDecision] = plan_for_run,
 ) -> None:
-    """Execute the approved step run.next_step of `steps`, store it, then pause or end the run."""
+    """Execute the approved step run.next_step (one of the catalog `steps`), store it, then let
+    the planner choose the next step for approval, or end the run."""
     step = planned_step(run, steps)
     if step is None:
         logger.error("Offensive run %s: approved step %s is not in the plan", run.id, run.next_step)
@@ -196,10 +249,23 @@ def run_approved_step(
     elif killed():
         # Stopped while the step ran: it finished, but no further step may be approved
         finish(db, run, OffensiveRunStatus.STOPPED, KILLED)
-    elif run.next_step + 1 >= len(run.plan):
-        finish(db, run, OffensiveRunStatus.COMPLETED)
+    elif run.next_step + 1 < len(run.plan):
+        # A run started before the planner (#103) stored its whole chain: keep to what was shown
+        advance(run)
     else:
-        run.next_step += 1
-        run.approved_by = None
-        run.status = OffensiveRunStatus.AWAITING_APPROVAL
+        decision = plan(run)
+        record_plan(db, decision, operator=WORKER, run=run)
+        if decision.step is None:
+            finish(db, run, OffensiveRunStatus.COMPLETED)
+        else:
+            # A new list, not append: SQLAlchemy only sees a JSONB change when the value is replaced
+            run.plan = [*run.plan, decision.plan_entry()]
+            advance(run)
     db.commit()
+
+
+def advance(run: models.OffensiveRun) -> None:
+    """Make the next step of the plan wait for a new approval, by whoever gives it."""
+    run.next_step += 1
+    run.approved_by = None
+    run.status = OffensiveRunStatus.AWAITING_APPROVAL

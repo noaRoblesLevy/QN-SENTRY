@@ -21,6 +21,14 @@ services:
       timeout: 3s
       retries: 10
 
+  # Optional local model for the offensive planner (#108): only with --profile planner.
+  # Not published: only the api and worker reach it, and nothing about the lab leaves the host.
+  ollama:
+    image: ollama/ollama:0.40.22
+    profiles: [planner]
+    volumes:
+      - ollama-models:/root/.ollama
+
   # Brings the database schema up to date (Alembic migrations), then exits.
   # The api and worker only start after it succeeded.
   migrate:
@@ -83,3 +91,4 @@ services:
 
 volumes:
   db-data:
+  ollama-models:

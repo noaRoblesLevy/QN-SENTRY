@@ -58,6 +58,7 @@ class AuditAction(StrEnum):
     STEP_REFUSED = "step_refused"  # an approval that was refused (wrong step, run not waiting)
     STEP_EXECUTED = "step_executed"
     STEP_BLOCKED = "step_blocked"  # the gate or the kill switch stopped a step in the worker
+    STEP_PLANNED = "step_planned"  # the planner chose the next step, or to end the run (#103)
     RUN_STOPPED = "run_stopped"
     KILL_SWITCH = "kill_switch"
     RUN_FINISHED = "run_finished"
@@ -352,9 +353,10 @@ class OffensiveRun(Base):
     # yet, so this is the name the operator gives with every offensive action.
     started_by: Mapped[str] = mapped_column(String(100))
     approved_by: Mapped[str | None] = mapped_column(String(100))
-    # The steps the run will execute, as shown to the operator: [{"name", "technique"}]. Stored
-    # with the run, so what a human approves is exactly what the worker executes (#107), also
-    # once the AI planner (#103) makes a different plan per run.
+    # The steps of the run so far, as shown to the operator: [{"name", "technique",
+    # "justification", "planner"}]. The planner (#103) appends one step after each step, so what
+    # a human approves is exactly what the worker executes (#107). Runs from before the planner
+    # have the whole chain here, without justification.
     plan: Mapped[list[dict]] = mapped_column(JSONB, default=list)
     # Index in `plan` of the step that waits for approval or runs now
     next_step: Mapped[int] = mapped_column(default=0, server_default=text("0"))

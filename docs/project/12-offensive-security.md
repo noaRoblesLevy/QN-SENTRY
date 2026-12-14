@@ -128,6 +128,32 @@ Why not an uncensored model: for our own lab it adds nothing a normal model plus
 does not already do, the smaller "uncensored" variants reason worse, and for a security
 course a clear, scoped design scores higher than removed guardrails.
 
+### 12.7.1 As built (#103, #108)
+
+- **Replanning after every step.** When a run starts, the planner chooses the first step;
+  after each executed step the worker asks it again with the scan findings (newest finished
+  scan) and every step result so far. The choice is appended to the run's `plan` and waits for
+  a human approval, or the planner ends the run. The plan therefore grows one step at a time.
+- **The model only picks a number.** Code first computes the candidate steps
+  (`allowed_next_steps`): every catalog step at most once (so every run ends), and the pivot
+  steps only after a foothold step succeeded. The model answers
+  `{"choice": <candidate number or "stop">, "justification": "..."}`; any other answer
+  (not JSON, out of range, no justification) is refused and the **rule planner** chooses
+  instead (first candidate in kill-chain order). The model never sees or sets a URL, a
+  parameter or a command: those are pinned in the catalog (`offensive/chain.py`).
+- **Model: local only, via Ollama** (`OLLAMA_URL`, `OLLAMA_MODEL`, default `qwen2.5:7b`,
+  `format: json`, temperature 0). Nothing about the lab leaves our host. Optional compose
+  service with `--profile planner`. Without `OLLAMA_URL`, or when Ollama is unreachable or
+  slower than `OLLAMA_TIMEOUT_SECONDS`, the rule planner chooses, so a run never depends on
+  the model being up.
+- **Prompt injection.** Findings and step results contain text from the lab (page titles,
+  banners) that an attacker could control. Each is flattened to one short line and the prompt
+  marks it as data. The real control is structural: even a model that follows an injected
+  instruction can only choose another allowed candidate or stop.
+- **Audit.** Every choice is written to the audit log as `step_planned` with the planner
+  (`rules` or `ollama:<model>`), the step and the justification (migration 0009), and the
+  justification is shown with the step the operator approves.
+
 ## 12.8 Authorization gate (detail)
 
 - New `lab_target` flag on a domain (or a separate `Target` record), set only by hand.
