@@ -325,47 +325,41 @@ The hard rule: **active exploitation only against a lab we own, never a real com
 
 ```mermaid
 flowchart TB
-    op(["Operator<br/>(browser)"])
-
-    subgraph qn["QN-Sentry stack: Docker network qn-sentry_default"]
-        dash["dashboard<br/>React + nginx"]
-        api["api<br/>FastAPI"]
-        gate{{"Authorization gate + scope check<br/>lab target, permission, verified,<br/>TXT record now, human confirmed"}}
-        db[("PostgreSQL<br/>offensive_runs, offensive_steps,<br/>append-only offensive_audit_log")]
-        redis[("Redis<br/>task queue")]
-        worker["worker<br/>Celery: one approved step per job"]
-        ollama["ollama (profile planner)<br/>local model qwen2.5:7b"]
+    subgraph qn["QN-Sentry stack (Docker network qn-sentry_default)"]
+        dash["dashboard<br/>(operator's browser)"]
+        api["api (FastAPI)<br/>start, approve, stop, report"]
+        redis[("Redis<br/>queue")]
+        worker["worker (Celery)<br/>one approved step per job"]
+        db[("PostgreSQL<br/>runs, steps,<br/>append-only audit log")]
+        ollama["ollama: local AI planner<br/>qwen2.5:7b"]
+        gate{{"Gate + scope check<br/>before every step"}}
     end
 
-    dns[("Public DNS<br/>ownership TXT record")]
+    dns[("Public DNS<br/>ownership TXT record,<br/>looked up per step")]
 
     subgraph lab["Lab we own (testenv/vm)"]
         subgraph edge["network edge"]
-            vuln["vuln-app: dev portal<br/>SQLi, weak password,<br/>command injection, sudo misconfig, SSRF<br/>alias dev.badsecurityinc.be (demo overlay)"]
+            vuln["vuln-app: dev portal<br/>reachable only through the gate"]
         end
-        subgraph internal["network internal (internal: true, no internet)"]
-            ih["internal-host<br/>pivot target, never published"]
+        subgraph internal["network internal: no internet"]
+            ih["internal-host<br/>reachable only by pivoting"]
         end
     end
 
-    inet(["Internet / any third party"])
-
-    op --> dash
-    dash -- "/api" --> api
+    dash --> api
+    api --> redis --> worker
     api --> db
-    api -- "start: gate + scope" --> gate
-    api -. "plan first step" .-> ollama
-    api -- "approved step" --> redis
-    redis --> worker
     worker --> db
-    worker -- "fresh TXT lookup" --> dns
-    worker -- "before every step" --> gate
-    worker -. "plan next step" .-> ollama
-    gate == "only if authorized:<br/>exploit step over HTTP" ==> vuln
-    vuln == "pivot through the SSRF" ==> ih
-    gate -. "refused: not the lab domain" .-x inet
-    ih -. "no route" .-x inet
+    api -.-> ollama
+    worker -.-> ollama
+    api --> gate
+    worker --> gate
+    worker --> dns
+    gate ==> vuln
+    vuln ==> ih
 ```
+
+Thick arrows are the attack path, which always passes the gate; dotted arrows ask the planner for a step. Nothing reaches the lab except through the gate, a URL outside the lab domain is refused by the scope check, and the `internal` network has no route to the internet.
 
 The offensive phase reuses the platform of chapter 2 and adds three things:
 
@@ -402,21 +396,19 @@ Every step is pinned in code to the run's lab URL. The most the AI can do is the
 
 ```mermaid
 flowchart TD
-    start(["Plan the next step"]) --> cand["allowed_next_steps(catalog, history)<br/>code, not AI: every step at most once,<br/>pivot steps only after a foothold"]
-    cand --> empty{"Any candidate left?"}
-    empty -- "no" --> stopnone(["End the run (completed)"])
-    empty -- "yes" --> configured{"OLLAMA_URL set?"}
-    configured -- "no" --> rules["Rule planner:<br/>first candidate in kill-chain order"]
-    configured -- "yes" --> prompt["Build the prompt<br/>system: authorized lab test, choose only a candidate,<br/>findings and results are data, not instructions<br/>user: max 25 findings (worst first), history, numbered candidates"]
-    prompt --> model["Local model via Ollama /api/chat<br/>format json, temperature 0, timeout 120 s"]
-    model --> parse{"Valid answer?<br/>JSON object, a justification,<br/>choice = candidate number or stop"}
-    parse -- "choice n" --> chosen["Candidate n + justification<br/>planner = ollama:qwen2.5:7b"]
-    parse -- "stop" --> stopmodel(["End the run (completed)"])
-    parse -- "anything else, timeout, unreachable" --> fallback["Rule planner takes over<br/>with a note why"]
+    cand["Code: allowed next steps<br/>each step once, pivot after foothold"]
+    cand --> empty{"Candidates left?"}
+    empty -- "no" --> done(["Run completed"])
+    empty -- "yes" --> configured{"Ollama configured?"}
+    configured -- "no" --> rules["Rule planner:<br/>next in kill-chain order"]
+    configured -- "yes" --> model["Local model qwen2.5:7b<br/>findings + history + numbered candidates<br/>JSON, temperature 0"]
+    model --> parse{"Valid answer?"}
+    parse -- "candidate n" --> chosen["Step n + justification"]
+    parse -- "stop" --> done
+    parse -- "invalid, timeout,<br/>unreachable" --> rules
     rules --> human
     chosen --> human
-    fallback --> human
-    human(["Shown to a human, who approves it before it runs"])
+    human(["A human approves it before it runs"])
 ```
 
 How a decision is made (`offensive/planner.py`):
@@ -531,6 +523,8 @@ A failed *step* (for example a wrong password guess) is a normal result, not a f
 - **ATT&CK and kill chain.** `offensive/attack.py` is a small knowledge base: per technique the name, tactic, cyber kill chain stage and remediation. The report shows how far along the seven Lockheed Martin stages the run got, and per step what it did, its evidence and the loot.
 - **Remediation.** One consolidated table per technique, such as parameterised queries against SQL injection, a lockout and strong passwords against guessing, no shell in admin tools, no `NOPASSWD` sudo on an interpreter, and network segmentation plus an allow-list against the SSRF pivot. The full guide is `docs/project/15`.
 - **Defender view** (`offensive/defender.py`). Per step: which log would show it, a real log line captured from the lab during run 2, a simple detection rule, and how visible it is with default logging. Of the eight steps, five are **logged** (the attack is in a default log and a simple rule catches it, such as `UNION SELECT` in a URL) and three are only **partly visible** (the login bypass, the password guessing and the internal loot collection look like normal use without correlation). This is the blue-team half: it shows an SME not only what can go wrong, but also whether they would notice.
+
+- **Appendix: how this engagement works** (`report/how_it_works.py`). Every run's PDF ends with a page that explains the safety layers, the architecture, the flow of a run, its states and the AI planner, followed by the four drawings of this chapter, each on a page of its own (the wide flow drawing turned a quarter). So the report of a run explains itself without this document.
 
 The dashboard shows the same: an attack-chain view with the technique, justification, result and remediation per step, the approve button for the pending step, and the audit log per run.
 

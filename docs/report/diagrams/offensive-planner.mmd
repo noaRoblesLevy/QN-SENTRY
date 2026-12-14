@@ -1,16 +1,14 @@
 flowchart TD
-    start(["Plan the next step"]) --> cand["allowed_next_steps(catalog, history)<br/>code, not AI: every step at most once,<br/>pivot steps only after a foothold"]
-    cand --> empty{"Any candidate left?"}
-    empty -- "no" --> stopnone(["End the run (completed)"])
-    empty -- "yes" --> configured{"OLLAMA_URL set?"}
-    configured -- "no" --> rules["Rule planner:<br/>first candidate in kill-chain order"]
-    configured -- "yes" --> prompt["Build the prompt<br/>system: authorized lab test, choose only a candidate,<br/>findings and results are data, not instructions<br/>user: max 25 findings (worst first), history, numbered candidates"]
-    prompt --> model["Local model via Ollama /api/chat<br/>format json, temperature 0, timeout 120 s"]
-    model --> parse{"Valid answer?<br/>JSON object, a justification,<br/>choice = candidate number or stop"}
-    parse -- "choice n" --> chosen["Candidate n + justification<br/>planner = ollama:qwen2.5:7b"]
-    parse -- "stop" --> stopmodel(["End the run (completed)"])
-    parse -- "anything else, timeout, unreachable" --> fallback["Rule planner takes over<br/>with a note why"]
+    cand["Code: allowed next steps<br/>each step once, pivot after foothold"]
+    cand --> empty{"Candidates left?"}
+    empty -- "no" --> done(["Run completed"])
+    empty -- "yes" --> configured{"Ollama configured?"}
+    configured -- "no" --> rules["Rule planner:<br/>next in kill-chain order"]
+    configured -- "yes" --> model["Local model qwen2.5:7b<br/>findings + history + numbered candidates<br/>JSON, temperature 0"]
+    model --> parse{"Valid answer?"}
+    parse -- "candidate n" --> chosen["Step n + justification"]
+    parse -- "stop" --> done
+    parse -- "invalid, timeout,<br/>unreachable" --> rules
     rules --> human
     chosen --> human
-    fallback --> human
-    human(["Shown to a human, who approves it before it runs"])
+    human(["A human approves it before it runs"])

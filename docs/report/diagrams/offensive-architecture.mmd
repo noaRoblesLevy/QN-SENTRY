@@ -1,41 +1,33 @@
 flowchart TB
-    op(["Operator<br/>(browser)"])
-
-    subgraph qn["QN-Sentry stack: Docker network qn-sentry_default"]
-        dash["dashboard<br/>React + nginx"]
-        api["api<br/>FastAPI"]
-        gate{{"Authorization gate + scope check<br/>lab target, permission, verified,<br/>TXT record now, human confirmed"}}
-        db[("PostgreSQL<br/>offensive_runs, offensive_steps,<br/>append-only offensive_audit_log")]
-        redis[("Redis<br/>task queue")]
-        worker["worker<br/>Celery: one approved step per job"]
-        ollama["ollama (profile planner)<br/>local model qwen2.5:7b"]
+    subgraph qn["QN-Sentry stack (Docker network qn-sentry_default)"]
+        dash["dashboard<br/>(operator's browser)"]
+        api["api (FastAPI)<br/>start, approve, stop, report"]
+        redis[("Redis<br/>queue")]
+        worker["worker (Celery)<br/>one approved step per job"]
+        db[("PostgreSQL<br/>runs, steps,<br/>append-only audit log")]
+        ollama["ollama: local AI planner<br/>qwen2.5:7b"]
+        gate{{"Gate + scope check<br/>before every step"}}
     end
 
-    dns[("Public DNS<br/>ownership TXT record")]
+    dns[("Public DNS<br/>ownership TXT record,<br/>looked up per step")]
 
     subgraph lab["Lab we own (testenv/vm)"]
         subgraph edge["network edge"]
-            vuln["vuln-app: dev portal<br/>SQLi, weak password,<br/>command injection, sudo misconfig, SSRF<br/>alias dev.badsecurityinc.be (demo overlay)"]
+            vuln["vuln-app: dev portal<br/>reachable only through the gate"]
         end
-        subgraph internal["network internal (internal: true, no internet)"]
-            ih["internal-host<br/>pivot target, never published"]
+        subgraph internal["network internal: no internet"]
+            ih["internal-host<br/>reachable only by pivoting"]
         end
     end
 
-    inet(["Internet / any third party"])
-
-    op --> dash
-    dash -- "/api" --> api
+    dash --> api
+    api --> redis --> worker
     api --> db
-    api -- "start: gate + scope" --> gate
-    api -. "plan first step" .-> ollama
-    api -- "approved step" --> redis
-    redis --> worker
     worker --> db
-    worker -- "fresh TXT lookup" --> dns
-    worker -- "before every step" --> gate
-    worker -. "plan next step" .-> ollama
-    gate == "only if authorized:<br/>exploit step over HTTP" ==> vuln
-    vuln == "pivot through the SSRF" ==> ih
-    gate -. "refused: not the lab domain" .-x inet
-    ih -. "no route" .-x inet
+    api -.-> ollama
+    worker -.-> ollama
+    api --> gate
+    worker --> gate
+    worker --> dns
+    gate ==> vuln
+    vuln ==> ih

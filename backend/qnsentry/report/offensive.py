@@ -22,6 +22,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from qnsentry.offensive import attack, defender
+from qnsentry.report.how_it_works import how_it_works_section
 from qnsentry.report.pdf import (
     INK,
     LINE,
@@ -163,6 +164,9 @@ def build_offensive_report(data: OffensiveReportData) -> bytes:
         story.append(_remediation_table(remediations, styles))
     else:
         story.append(Paragraph("No techniques to remediate: no step was executed.", styles["body"]))
+
+    # ---------- Appendix: how this engagement works (report chapter 8) ----------
+    story += how_it_works_section(styles)
 
     buffer = io.BytesIO()
     document = SimpleDocTemplate(
@@ -429,6 +433,9 @@ def _offensive_styles() -> dict[str, ParagraphStyle]:
         borderColor=SIGNAL, backColor=colors.HexColor("#e5f4f2"),
     )
     styles["tile"] = ParagraphStyle("tile", fontName=SANS, alignment=1, leading=15)
+    styles["h2"] = ParagraphStyle(
+        "h2", **{**base, "fontName": SANS_BOLD}, fontSize=11, leading=15, spaceBefore=6, spaceAfter=2, keepWithNext=1
+    )
     styles["step_tech"] = ParagraphStyle(
         "step_tech", **{**base, "textColor": MUTED}, fontSize=8.5, leading=12, leftIndent=37 * mm, spaceBefore=2
     )
