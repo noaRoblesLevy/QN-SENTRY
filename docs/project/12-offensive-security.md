@@ -49,6 +49,11 @@ our own planted, isolated weaknesses (in the spirit of Metasploitable / DVWA, bu
 - A web app with a classic injectable parameter (SQL injection) behind the `dev.` subdomain.
 - A weak admin login (reused / guessable credentials) for a brute-force / credential step.
 - An outdated, exploitable service version (the decoy made genuinely exploitable in the lab).
+  **As built (#105):** an admin-only "network diagnostics" tool bundled in the same web app,
+  vulnerable to OS command injection, chained with a sudo misconfiguration inside its
+  container and a root-only flag — rather than a separate container, since the executor
+  attacks one `base_url` per run (12.6); the attack narrative ("a shell, then root, on the
+  first host") is the same either way.
 - A second internal host, reachable only from the first, as a **pivot** target.
 
 All of it is firewalled to the lab, carries a visible "fictitious, student lab" notice, and
@@ -94,6 +99,24 @@ framework:
 
 We also map each step to the **cyber kill chain** for the management-facing part of the
 report.
+
+### 12.5.1 As built (#104, #105)
+
+The full chain the catalog (`chain.py`) runs today, in order:
+
+1. SQL injection login bypass (T1190) / data extraction (T1190) / weak-password guess (T1110)
+   — any one is enough as a foothold; `admin_opener` falls back to the injection bypass when
+   no stolen password is in the loot yet.
+2. Command injection on the diagnostics tool (T1059) — the "shell on the first host".
+3. Privilege escalation via the planted sudo misconfiguration (T1068).
+4. Root-only loot collection (T1005) — proves the escalation by reading `/root/flag.txt`.
+5. Internal service discovery (T1046) and loot collection (T1090) through the portal's SSRF
+   — the pivot to the second host. (Not built: a literal T1021 SSH pivot; the SSRF relay
+   already reaches and reads the second host, which is the goal that stage serves.)
+
+Steps 2–4 and 5 are independent (neither needs the other's loot), so the planner may run them
+in either order once a foothold exists; `allowed_next_steps` (12.7.1) only gates "pivot-stage"
+steps behind any successful foothold, not a specific prior step.
 
 ## 12.6 Tools orchestrated
 

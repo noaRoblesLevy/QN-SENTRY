@@ -14,6 +14,11 @@ Planted weaknesses:
 - Server-side request forgery: the admin-only "service health check" fetches any URL the
   admin types, from inside the lab. The dev portal sits on the internal network, so this is
   the pivot into it (#105): an attacker who is admin can scan and read internal-host.
+- OS command injection: the admin-only "network diagnostics" tool pastes its `host` argument
+  straight into a shell "ping" command, so an admin can run arbitrary commands on the
+  container (T1059). Chained with the container's planted sudo misconfiguration (see
+  Dockerfile) and the root-only flag it exposes, this is the privilege-escalation and loot
+  step of the post-exploitation phase (#105).
 
 Safety: bind to 127.0.0.1 locally; on the VM it is reachable only from our own source IP
 (firewalled), never the open internet like the public decoys. See README.md.
@@ -21,6 +26,7 @@ Safety: bind to 127.0.0.1 locally; on the VM it is reachable only from our own s
 
 import os
 import sqlite3
+import subprocess
 import urllib.error
 import urllib.request
 
@@ -138,6 +144,25 @@ def healthcheck() -> tuple[str, int] | str:
     except (urllib.error.URLError, OSError, ValueError) as error:
         reason = getattr(error, "reason", error)
         return f"DOWN {reason}\n"
+
+
+@app.get("/admin/diagnostics")
+def diagnostics() -> tuple[str, int] | str:
+    if session.get("role") != "admin":
+        return "Admins only", 403
+    host = request.args.get("host", "")
+    # VULNERABLE ON PURPOSE: a legacy "ping this host" tool that pastes the input straight
+    # into a shell command, so "127.0.0.1; <anything>" runs <anything> too. The fix in
+    # production is to never build a shell command from user input: a fixed argv with no
+    # shell=True, or a strict allowlist regex on the input.
+    command = f"ping -c 1 -W 2 {host}"
+    try:
+        result = subprocess.run(  # noqa: S602 (intentional, see docstring)
+            command, shell=True, capture_output=True, text=True, timeout=5,
+        )
+        return result.stdout + result.stderr
+    except subprocess.TimeoutExpired:
+        return "Request timed out"
 
 
 @app.get("/search")

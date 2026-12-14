@@ -92,6 +92,21 @@ def test_healthcheck_reports_an_unreachable_service_as_down(client):
     assert response.data.startswith(b"DOWN")
 
 
+def test_diagnostics_is_admin_only(client):
+    response = client.get("/admin/diagnostics", query_string={"host": "127.0.0.1"})
+
+    assert response.status_code == 403
+
+
+def test_diagnostics_runs_an_injected_command(client):
+    # The command injection the privilege-escalation step (#105) uses: a ";" after the host
+    # chains an arbitrary command onto the ping
+    client.post("/login", data={"username": "admin", "password": "admin123"})
+    response = client.get("/admin/diagnostics", query_string={"host": "127.0.0.1; echo INJECTED-$((1+1))"})
+
+    assert b"INJECTED-2" in response.data
+
+
 def test_search_without_injection_only_returns_employees(client):
     response = client.get("/search", query_string={"q": "John"})
 

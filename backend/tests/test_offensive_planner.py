@@ -81,7 +81,7 @@ def test_a_step_with_the_same_name_but_another_technique_is_a_different_step():
 
 def test_the_real_catalog_starts_with_initial_access():
     allowed = allowed_next_steps(catalog(), [])
-    assert {e.step.technique for e in allowed} == {"T1190", "T1110"}
+    assert {e.step.technique for e in allowed} == {"T1190", "T1110", "T1059"}
 
 
 # plan_next without a model: the rule planner

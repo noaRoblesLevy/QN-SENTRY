@@ -280,7 +280,8 @@ export type MockCatalogStep = {
 }
 
 /** The default offensive chain against the lab, in kill-chain order: initial access on the
- * dev portal (#104), then the pivot into the internal network (#105). */
+ * dev portal (#104), then an OS shell, privilege escalation and root loot on that same host
+ * (#105), then the pivot into the internal network (#105). */
 export const mockOffensiveCatalog: MockCatalogStep[] = [
   {
     name: 'SQL injection login bypass',
@@ -305,6 +306,30 @@ export const mockOffensiveCatalog: MockCatalogStep[] = [
     success: true,
     evidence: 'The admin account uses the weak password admin123, guessed from a short list.',
     detail: { username: 'admin', password: 'admin123' },
+  },
+  {
+    name: 'Command injection on the legacy diagnostics tool',
+    technique: 'T1059',
+    justification: "The portal's admin-only diagnostics tool pastes its input into a shell command; use it to run commands.",
+    success: true,
+    evidence: "Ran 'id' through the diagnostics tool: uid=1000(appuser) gid=1000(appuser).",
+    detail: { legacy_shell: true },
+  },
+  {
+    name: 'Privilege escalation via sudo misconfiguration',
+    technique: 'T1068',
+    justification: 'The portal user has a NOPASSWD sudo rule on python3; use it to become root.',
+    success: true,
+    evidence: "Ran 'sudo python3' with no password prompt and confirmed euid 0 (root).",
+    detail: { root_on_legacy_shell: true },
+  },
+  {
+    name: 'Root-only loot collection',
+    technique: 'T1005',
+    justification: 'Now root, read the flag the privilege escalation step exposed.',
+    success: true,
+    evidence: 'Read /root/flag.txt as root and recovered QN-SENTRY{escalated_to_root_via_sudo_misconfig}.',
+    detail: { root_flag: 'QN-SENTRY{escalated_to_root_via_sudo_misconfig}' },
   },
   {
     name: 'Internal service discovery through the portal',
