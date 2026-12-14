@@ -175,3 +175,60 @@
 .chain-step-remediation {
   color: var(--ink);
 }
+
+/* Defender view (#109) */
+.defender-coverage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.defender-view {
+  font-size: 13px;
+  line-height: 1.5;
+  border-left: 2px solid var(--line-strong);
+  padding-left: var(--space-3);
+}
+
+.defender-view summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.defender-log {
+  font-size: 12px;
+  margin: var(--space-2) 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.defender-detection {
+  margin: 0;
+}
+
+.visibility {
+  font-weight: 600;
+}
+
+.visibility-logged {
+  color: var(--signal);
+}
+
+.visibility-partial {
+  color: var(--sev-medium);
+}
+
+.visibility-not_logged {
+  color: var(--sev-critical);
+}
