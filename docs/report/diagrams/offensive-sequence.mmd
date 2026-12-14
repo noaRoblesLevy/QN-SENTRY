@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    actor Op as Operator
+    participant D as Dashboard
+    participant A as API
+    participant G as Gate
+    participant P as Planner (Ollama or rules)
+    participant DB as PostgreSQL + audit log
+    participant Q as Redis
+    participant W as Worker
+    participant N as Public DNS
+    participant L as Lab (vuln-app)
+
+    Op->>D: Mark lab target, set lab URL, tick "I am authorized to attack this target"
+    D->>A: POST /domains/{id}/offensive/runs {confirmed, operator}
+    A->>G: authorize_offensive() + lab_url_allowed()
+    alt refused
+        A->>DB: audit run_refused
+        A-->>D: 403 or 409 with the reason
+    else authorized
+        A->>P: plan_next(catalog, scan findings, no history)
+        P-->>A: first step + justification
+        A->>DB: run awaiting_approval, plan = [step 0], audit run_started + step_planned
+        A-->>D: 201 run
+    end
+
+    loop every step, until the planner stops or no step is left
+        D->>Op: Show the planned step, its ATT&CK technique and the justification
+        Op->>D: Approve step n
+        D->>A: POST /offensive/runs/{id}/approve {operator, step: n}
+        A->>DB: status queued, audit step_approved
+        A->>Q: run_offensive(run id)
+        Q->>W: deliver the job
+        W->>DB: claim queued -> running (a duplicate delivery runs nothing)
+        W->>DB: kill switch pressed? (re-read the run)
+        W->>N: fresh lookup of the ownership TXT record
+        W->>G: authorize_offensive() with the facts of now
+        alt allowed and not killed
+            W->>L: the one approved exploit step (HTTP)
+            L-->>W: evidence + loot
+            W->>DB: store the StepResult, audit step_executed
+            W->>P: plan_next(findings, history so far)
+            P-->>W: next step + justification, or stop
+            W->>DB: audit step_planned, plan += step, status awaiting_approval (or completed)
+        else refused or killed
+            W->>DB: audit step_blocked, run stopped with the reason
+        end
+    end
+
+    Op->>A: GET /offensive/runs/{id}/report.pdf
+    A-->>Op: PDF: ATT&CK, kill chain, remediation, defender view

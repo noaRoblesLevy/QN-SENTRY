@@ -1,0 +1,41 @@
+flowchart TB
+    op(["Operator<br/>(browser)"])
+
+    subgraph qn["QN-Sentry stack: Docker network qn-sentry_default"]
+        dash["dashboard<br/>React + nginx"]
+        api["api<br/>FastAPI"]
+        gate{{"Authorization gate + scope check<br/>lab target, permission, verified,<br/>TXT record now, human confirmed"}}
+        db[("PostgreSQL<br/>offensive_runs, offensive_steps,<br/>append-only offensive_audit_log")]
+        redis[("Redis<br/>task queue")]
+        worker["worker<br/>Celery: one approved step per job"]
+        ollama["ollama (profile planner)<br/>local model qwen2.5:7b"]
+    end
+
+    dns[("Public DNS<br/>ownership TXT record")]
+
+    subgraph lab["Lab we own (testenv/vm)"]
+        subgraph edge["network edge"]
+            vuln["vuln-app: dev portal<br/>SQLi, weak password,<br/>command injection, sudo misconfig, SSRF<br/>alias dev.badsecurityinc.be (demo overlay)"]
+        end
+        subgraph internal["network internal (internal: true, no internet)"]
+            ih["internal-host<br/>pivot target, never published"]
+        end
+    end
+
+    inet(["Internet / any third party"])
+
+    op --> dash
+    dash -- "/api" --> api
+    api --> db
+    api -- "start: gate + scope" --> gate
+    api -. "plan first step" .-> ollama
+    api -- "approved step" --> redis
+    redis --> worker
+    worker --> db
+    worker -- "fresh TXT lookup" --> dns
+    worker -- "before every step" --> gate
+    worker -. "plan next step" .-> ollama
+    gate == "only if authorized:<br/>exploit step over HTTP" ==> vuln
+    vuln == "pivot through the SSRF" ==> ih
+    gate -. "refused: not the lab domain" .-x inet
+    ih -. "no route" .-x inet
