@@ -66,7 +66,23 @@ real run.
 | Ollama is slow or not running | Leave `OLLAMA_URL` empty: the rule planner takes over with the same steps |
 | A step fails unexpectedly | Reset the lab: `docker compose -f docker-compose.vuln.yml -f docker-compose.demo.yml up -d --force-recreate` and start a new run |
 
-## 16.6 Afterwards
+## 16.6 Rehearsal (14/12/2026)
+
+Run through the real stack with the setup of 16.2 (rule planner):
+
+- Marking the lab with lab URL `http://example.com` was refused: "http://example.com is not part
+  of the lab badsecurityinc.be, so it may not be attacked."
+- Run 1 exposed a bug: the planner kept offering the data-extraction step (fixed in #125). It was
+  stopped with the stop button, which proves the stop path.
+- Run 2: all 8 steps succeeded once each, in the order of 16.3, and recovered the three flags
+  (`sql_injection_on_the_dev_portal`, `escalated_to_root_via_sudo_misconfig`,
+  `pivoted_to_the_internal_host`). 27 audit-log entries; the report PDF was generated.
+- From the worker, `internal-host` does not resolve: the overlay only exposes the portal, so the
+  pivot really has to go through the portal.
+- The portal's access log of run 2 is in [`evidence/offensive-run-2-access.log`](evidence/offensive-run-2-access.log);
+  the defender view (#124) uses these lines.
+
+## 16.7 Afterwards
 
 Stop the lab (`docker compose -f docker-compose.vuln.yml -f docker-compose.demo.yml down`), and
 stop the VM if it was used (chapter 14.7).

@@ -32,6 +32,9 @@ Each slice is merged on `main` with its tests green.
 | ATT&CK report | #106 | #119 | PDF engagement report: kill chain, per-step ATT&CK + remediation |
 | AI planner | #103, #108 | #120 | Planner picks each next step, local via Ollama, rule fallback, migration 0009 |
 | Operator dashboard | (ui) | #121 | Mark lab targets, start a run, approve steps, kill switch, attack chain + ATT&CK |
+| Post-exploitation: privesc + RCE | #99, #105 | #123 | Admin diagnostics with OS command injection (T1059), sudo misconfiguration to root (T1068), root-only loot (T1005) |
+| Defender view | #109 | #124 | Per step: log source, captured log line, detection rule, visibility with default logging; in the PDF and the dashboard |
+| Fix: step names | (bug) | #125 | Results stored under the planned step name; a live run looped on 4 of the 8 steps before |
 
 The AI planner (#120) has been verified against a real local Ollama model (`qwen2.5:7b`): it
 returns a valid choice from the allowed candidates with a finding-based justification, and
@@ -39,25 +42,16 @@ falls back to the rule planner on any unusable answer.
 
 ## 13.3 Left to do
 
-In dependency order. Each is a vertical slice: branch, build, test, PR.
+The code of the offensive module is complete. What is left is the deliverable work of #110:
 
-1. ~~**Exploitable outdated service (RCE)** — remainder of #99.~~ **Open PR #123** covers this
-   together with item 2 below, in one slice: rather than a separate container, the dev portal's
-   existing admin session now also reaches an admin-only "diagnostics" tool with a genuine OS
-   command injection (T1059) — the fourth planted weakness 12.3 calls for, without a second
-   externally-reachable service to provision and firewall (the executor attacks one `base_url`
-   per run, so a second container would need its own plumbing for no added teaching value).
-2. ~~**Post-exploitation: privesc and shell** — remaining half of #105 (T1021/T1068)~~, **also in
-   PR #123**: a planted sudo misconfiguration on that same host escalates the shell above to
-   root (T1068), and a root-only flag proves it (T1005). Not built: a literal T1021 SSH pivot —
-   the SSRF relay from #116 already reaches and reads the second host, which is the goal that
-   stage served. Once #123 is reviewed and merged, #99 and #105 can both close and this section
-   drops to item 3.
-3. **Defender view** — #109 (could). Per attack step, which logs and alerts it would generate;
-   closes the red/blue loop.
-4. **Deliverables** — #110. End-to-end demo recording (scan -> plan -> exploit -> pivot ->
-   report), the offensive report, the remediation guide, and the legal/ethical chapter (5.x)
-   extended for the active phase plus written rules of engagement.
+1. **Record the demo** following chapter 16 (local stack + `testenv/vm/docker-compose.demo.yml`).
+   The script was rehearsed on 14/12/2026 as run 2: all 8 steps succeeded once each, three flags
+   were recovered, and the run left 27 audit-log entries. The portal's access log of that run is
+   kept as evidence in [`evidence/offensive-run-2-access.log`](evidence/offensive-run-2-access.log).
+2. **Hand in** the offensive report of the recorded run, the remediation guide (chapter 15), the
+   rules of engagement (chapter 14) and the legal section 5.7.
+3. **Optional re-test** after applying the fixes of chapter 15 to a copy of the lab: the before
+   and after reports together prove the remediation (15.8).
 
 ## 13.4 External / parallel
 
