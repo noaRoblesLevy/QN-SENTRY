@@ -26,5 +26,9 @@ The blueprint of the project: what we build, why, and how.
 10. [Data Contract](project/10-data-contract.md)
 11. [Demo Scenario](project/11-demo-scenario.md)
 12. [Offensive Security Module (design)](project/12-offensive-security.md)
+13. [Offensive Security Module (status)](project/13-offensive-status.md)
+14. [Rules of Engagement](project/14-rules-of-engagement.md)
+15. [Remediation Guide](project/15-remediation-guide.md)
+16. [Offensive Demo](project/16-offensive-demo.md)
 
 This overview is a living document: when a decision changes during development, the relevant section is updated in the same pull request.
