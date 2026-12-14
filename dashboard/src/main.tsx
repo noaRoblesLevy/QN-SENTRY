@@ -9,6 +9,7 @@ import ClientPage from './pages/ClientPage.tsx'
 import ClientsPage from './pages/ClientsPage.tsx'
 import ErrorPage from './pages/ErrorPage.tsx'
 import NotFoundPage from './pages/NotFoundPage.tsx'
+import OffensiveRunPage from './pages/OffensiveRunPage.tsx'
 import ScanPage from './pages/ScanPage.tsx'
 
 const router = createBrowserRouter([
@@ -20,6 +21,7 @@ const router = createBrowserRouter([
       { index: true, element: <ClientsPage /> },
       { path: 'clients/:clientId', element: <ClientPage /> },
       { path: 'scans/:scanId', element: <ScanPage /> },
+      { path: 'offensive/runs/:runId', element: <OffensiveRunPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

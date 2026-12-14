@@ -62,6 +62,11 @@ export function reportUrl(scanId: number): string {
   return `${BASE_URL}/api/scans/${scanId}/report.pdf`
 }
 
+/** Direct link to the PDF report of a finished offensive run (#106) */
+export function offensiveReportUrl(runId: number): string {
+  return `${BASE_URL}/api/offensive/runs/${runId}/report.pdf`
+}
+
 export const httpApi: Api = {
   listClients: () => request('/api/clients'),
   getClient: (clientId) => request(`/api/clients/${clientId}`),
@@ -78,4 +83,23 @@ export const httpApi: Api = {
   startScan: (domainId) => post(`/api/domains/${domainId}/scans`),
   getScan: (scanId) => request(`/api/scans/${scanId}`),
   getFindings: (scanId) => request(`/api/scans/${scanId}/findings`),
+
+  setLabTarget: (domainId, operator, labTarget, labUrl) =>
+    put(`/api/domains/${domainId}/lab-target`, { operator, lab_target: labTarget, lab_url: labUrl }),
+  authorizeOffensive: (domainId, operator, confirmed) =>
+    post(`/api/domains/${domainId}/offensive/authorize`, { operator, confirmed }),
+  startOffensiveRun: (domainId, operator, confirmed) =>
+    post(`/api/domains/${domainId}/offensive/runs`, { operator, confirmed }),
+  listOffensiveRuns: (domainId) => request(`/api/domains/${domainId}/offensive/runs`),
+  getOffensiveRun: (runId) => request(`/api/offensive/runs/${runId}`),
+  approveStep: (runId, operator, step) => post(`/api/offensive/runs/${runId}/approve`, { operator, step }),
+  stopOffensiveRun: (runId, operator) => post(`/api/offensive/runs/${runId}/stop`, { operator }),
+  killSwitch: (operator) => post('/api/offensive/kill', { operator }),
+  getAuditLog: (filter) => {
+    const params = new URLSearchParams()
+    if (filter?.domainId !== undefined) params.set('domain_id', String(filter.domainId))
+    if (filter?.runId !== undefined) params.set('run_id', String(filter.runId))
+    const query = params.toString()
+    return request(`/api/offensive/audit${query ? `?${query}` : ''}`)
+  },
 }

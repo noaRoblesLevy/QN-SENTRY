@@ -5,6 +5,7 @@ import { api } from '../api'
 import Button from '../components/Button'
 import ConfirmButton from '../components/ConfirmButton'
 import InlineAddForm from '../components/InlineAddForm'
+import OffensivePanel from '../components/OffensivePanel'
 import PageHeader from '../components/PageHeader'
 import PortScanScope from '../components/PortScanScope'
 import Panel from '../components/Panel'
@@ -14,6 +15,7 @@ import RiskBadge from '../components/RiskBadge'
 import StatusBadge from '../components/StatusBadge'
 import TextInput from '../components/TextInput'
 import { useAsync } from '../hooks/useAsync'
+import { useOperator } from '../hooks/useOperator'
 import { plural } from '../lib/format'
 import { isScanActive } from '../lib/labels'
 import type { Client, Domain } from '../types'
@@ -43,6 +45,7 @@ function ClientView({ clientId }: { clientId: number }) {
     // Keep the scan statuses fresh while a scan runs (data contract 10.5.1)
     pollInterval: (data) => (hasActiveScan(data) ? POLL_MS : null),
   })
+  const [operator, setOperator] = useOperator()
   const [startingDomainId, setStartingDomainId] = useState<number>()
   const [scanError, setScanError] = useState<string>()
   // Confirming or verifying one domain at a time, with the error per domain
@@ -311,6 +314,8 @@ function ClientView({ clientId }: { clientId: number }) {
             ))}
         </Panel>
       )}
+
+      <OffensivePanel client={client} operator={operator} setOperator={setOperator} reload={reload} />
 
       <Panel title="Add a domain">
         <InlineAddForm
