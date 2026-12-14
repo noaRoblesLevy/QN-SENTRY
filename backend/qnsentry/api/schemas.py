@@ -171,6 +171,10 @@ class StepApprovalIn(BaseModel):
 class PlannedStepOut(BaseModel):
     name: str
     technique: str  # MITRE ATT&CK id
+    # Why the planner chose this step (#103), and which planner: "rules" or "ollama:<model>".
+    # Empty for runs from before the planner.
+    justification: str = ""
+    planner: str = ""
 
 
 class PendingStepOut(PlannedStepOut):

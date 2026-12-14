@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     # container's DNS. On some networks Docker's DNS lets every name that does not exist time
     # out instead of answering "does not exist", and phishing looks up hundreds of those
     dns_servers: str = "1.1.1.1,8.8.8.8,9.9.9.9"
+    # Offensive planner (#103, #108): the Ollama server and model that choose each next step of
+    # an offensive run. Empty URL = no model: the rule planner chooses (kill-chain order).
+    ollama_url: str | None = None
+    ollama_model: str = "qwen2.5:7b"
+    # A local model on a CPU can take a while; after this the rule planner takes over
+    ollama_timeout_seconds: float = Field(120.0, gt=0)
 
     @field_validator("domain_verification_secret")
     @classmethod

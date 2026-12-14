@@ -96,7 +96,17 @@ def test_a_started_run_waits_for_the_approval_of_its_first_step(api, monkeypatch
     assert run["status"] == "awaiting_approval"
     assert run["target_url"] == LAB_URL
     assert run["started_by"] == "noa"
-    assert run["plan"] == [{"name": s.name, "technique": s.technique} for s in default_chain()]
+    # the planner chose the first step only; the next is chosen after it ran (#103)
+    first = default_chain()[0]
+    assert run["plan"] == [
+        {
+            "name": first.name,
+            "technique": first.technique,
+            "justification": run["plan"][0]["justification"],
+            "planner": "rules",
+        }
+    ]
+    assert "kill-chain order" in run["plan"][0]["justification"]
     assert run["pending_step"] == {"index": 0, **run["plan"][0]}
     assert run["steps"] == []
     # nothing is queued, so nothing is sent to the target, until a human approves
@@ -296,12 +306,14 @@ def test_a_run_leaves_a_complete_trail_in_the_audit_log(api, monkeypatch, queued
 
     assert [(e["action"], e["result"], e["operator"]) for e in reversed(entries)] == [
         ("run_started", "allowed", "noa"),
+        ("step_planned", "planned", "noa"),
         ("step_refused", "refused", "quinten"),
         ("step_approved", "allowed", "quinten"),
         ("run_stopped", "stopped", "teacher"),
     ]
     assert {e["target"] for e in entries} == {LAB_URL}
-    assert entries[1]["technique"] == default_chain()[0].technique
+    assert entries[1]["technique"] == default_chain()[0].technique  # the approval
+    assert entries[3]["detail"].startswith(f"rules: {default_chain()[0].name}. ")  # the planner's choice
     # and the kill switch itself, which belongs to no run
     assert audit(api)[0] == ("kill_switch", "stopped")
 
@@ -326,3 +338,20 @@ def test_the_database_keeps_the_audit_log_append_only(api, monkeypatch, statemen
         connection.execute(text(statement))
 
     assert len(audit(api)) == 1
+
+
+def test_a_planner_that_chooses_no_first_step_refuses_the_start(api, monkeypatch):
+    from qnsentry.offensive.planner import PlanDecision
+
+    domain = lab_domain(api, monkeypatch)
+    monkeypatch.setattr(
+        "qnsentry.api.routers.offensive.plan_next_step",
+        lambda domain, target_url, history: PlanDecision(None, "nothing to attack", "ollama:stub"),
+    )
+
+    response = start(api, domain["id"])
+
+    assert response.status_code == 409
+    assert "nothing to attack" in response.json()["detail"]
+    assert api.get(f"/api/domains/{domain['id']}/offensive/runs").json() == []
+    assert audit(api)[0] == ("run_refused", "refused")
