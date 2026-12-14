@@ -56,4 +56,17 @@ def test_coverage_counts_each_visibility_level():
             ("Mystery step", "T9999"),
         ]
     )
-    assert counts == {defender.LOGGED: 1, defender.PARTIAL: 1, defender.NOT_LOGGED: 2}
+    assert counts == {defender.LOGGED: 2, defender.PARTIAL: 1, defender.NOT_LOGGED: 1}
+
+
+def test_the_examples_are_werkzeug_lines_as_logged_not_percent_encoded():
+    # Checked against the portal's real log of a full run: Werkzeug writes ' and ; as sent
+    union = defender.view("SQL injection data extraction", "T1190").example
+    assert "q=zzz'+UNION+SELECT" in union and "%27" not in union
+    assert union.startswith(f"{defender.ATTACKER_IP} - - [")
+
+
+def test_post_exploitation_through_the_web_shell_is_in_the_access_log():
+    # The captured run showed the injected sudo and file-read commands in the access log
+    assert "sudo" in defender.view("Privilege escalation via sudo misconfiguration", "T1068").example
+    assert "/root/flag.txt" in defender.view("Root-only loot collection", "T1005").example

@@ -26,8 +26,9 @@ export const VISIBILITY_LABELS: Record<Visibility, string> = {
 }
 
 const IP = '203.0.113.7'
-const access = (request: string, status = 200, time = '14/Dec/2026 10:21:07') =>
-  `${IP} - - [${time}] "${request} HTTP/1.1" ${status} -`
+// Lines from the portal's real access log of a full run (14/12/2026), attacker address replaced
+const access = (request: string, time: string) => `${IP} - - [${time}] "${request} HTTP/1.1" 200 -`
+const SHELL = 'GET /admin/diagnostics?host=127.0.0.1;+echo+QNSENTRY-DIAG-OUTPUT;+'
 
 // Keep in step with _BRUTE_FORCE_DETECTION in qnsentry/offensive/defender.py
 const BRUTE_FORCE_DETECTION =
@@ -35,55 +36,55 @@ const BRUTE_FORCE_DETECTION =
 
 const LOGIN_BYPASS: DefenderView = {
   logSource: 'Web server access log (DS0015 Application Log)',
-  example: access('POST /login'),
+  example: access('POST /login', '14/Dec/2026 13:19:01'),
   detection:
     'The payload is in the POST body, which the access log does not record: the line is a normal login. Log logins in the application with the submitted username, and alert on quotes, comment markers or SQL keywords in a username, and on an admin login from a new address.',
   visibility: 'partial',
 }
 const UNION: DefenderView = {
   logSource: 'Web server access log (DS0015 Application Log)',
-  example: access("GET /search?q=zzz%27+UNION+SELECT+value,+name,+%27%27+FROM+secrets+--+"),
+  example: access("GET /search?q=zzz'+UNION+SELECT+value,+name,+''+FROM+secrets+--+", '14/Dec/2026 13:19:03'),
   detection:
     "Alert on SQL keywords in a decoded query string (UNION SELECT, ' OR, --, /*), as in the SigmaHQ rule for SQL injection strings in access logs. No normal search contains UNION SELECT.",
   visibility: 'logged',
 }
 const GUESSING: DefenderView = {
   logSource: 'Web server access log (DS0015 Application Log)',
-  example: `${access('POST /login')}  (x4 within 1 second: admin123 is the 4th guess)`,
+  example: `${access('POST /login', '14/Dec/2026 13:19:05')}  (x4 within 1 second: admin123 is the 4th guess)`,
   detection: BRUTE_FORCE_DETECTION,
   visibility: 'partial',
 }
 const COMMAND_INJECTION: DefenderView = {
   logSource: 'Web server access log (DS0015) and process creation (DS0009 Process)',
-  example: access('GET /admin/diagnostics?host=127.0.0.1%3Bid'),
+  example: access(`${SHELL}id`, '14/Dec/2026 13:19:06'),
   detection:
     'Alert on shell metacharacters in the host parameter of the diagnostics tool, and on a shell spawned by the web server that runs anything other than ping (auditd or Sysmon for Linux).',
   visibility: 'logged',
 }
 const SUDO: DefenderView = {
-  logSource: 'sudo in the auth log (DS0017 Command) and process creation (DS0009 Process)',
-  example: 'sudo: appuser : PWD=/app ; USER=root ; COMMAND=/usr/local/bin/python3 -c ...',
+  logSource: 'Web server access log (DS0015); sudo in the auth log (DS0017 Command) only if forwarded',
+  example: access(`${SHELL}sudo+/usr/local/bin/python3+-c+'import+os;+print(os.geteuid())'`, '14/Dec/2026 13:19:09'),
   detection:
-    'Alert on sudo run by a service account and on root processes whose parent is the web server. The container has no syslog, so the sudo line is lost by default: forward auth logs or enable auditd.',
-  visibility: 'partial',
+    'Seen only because the escalation runs through the web shell: alert on sudo in any request parameter. The sudo line itself is lost (no syslog in the container); a reverse shell would leave no access-log line, so also forward auth logs or enable auditd.',
+  visibility: 'logged',
 }
 const ROOT_LOOT: DefenderView = {
-  logSource: 'File access (DS0022 File)',
-  example: 'type=PATH name=/root/flag.txt ... uid=0 comm=python3  (with an auditd watch on the file)',
+  logSource: 'Web server access log (DS0015); file access (DS0022 File) only with an auditd watch',
+  example: access(`${SHELL}sudo+/usr/local/bin/python3+-c+"print(open('/root/flag.txt').read())"`, '14/Dec/2026 13:19:11'),
   detection:
-    'Put an auditd watch (-w /root/flag.txt -p r) on sensitive files and alert on reads by any unexpected process. Without that watch the read leaves no trace.',
-  visibility: 'not_logged',
+    'Seen only because the read runs through the web shell: alert on paths under /root or /etc in any request parameter. The read itself leaves no trace: put an auditd watch (-w /root/flag.txt -p r) on sensitive files.',
+  visibility: 'logged',
 }
 const DISCOVERY: DefenderView = {
   logSource: 'Web server access log (DS0015) and internal network traffic (DS0029 Network Traffic)',
-  example: access('GET /admin/healthcheck?url=http://internal-host:8000/'),
+  example: `${access('GET /admin/healthcheck?url=http://internal-host:80/', '14/Dec/2026 13:19:13')}  (12 health checks in 27 seconds: internal-host, intranet, backup, db on ports 80, 8000, 8080)`,
   detection:
     'Alert on the health check being called with a URL outside its fixed list, and on bursts of health checks to different hosts or ports. Alert on the portal connecting to an internal host it never talks to.',
   visibility: 'logged',
 }
 const INTERNAL_LOOT: DefenderView = {
   logSource: 'Web server access log (DS0015) and internal network traffic (DS0029 Network Traffic)',
-  example: access('GET /admin/healthcheck?url=http://internal-host:8000/', 200, '14/Dec/2026 10:21:41'),
+  example: access('GET /admin/healthcheck?url=http://internal-host:8000/', '14/Dec/2026 13:19:41'),
   detection:
     "The internal host keeps no request log by design (GDPR), so the only trace is the portal's health-check line, identical to discovery. Log at the network layer and keep those logs centrally.",
   visibility: 'partial',
