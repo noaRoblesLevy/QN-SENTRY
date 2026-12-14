@@ -142,6 +142,17 @@ course a clear, scoped design scores higher than removed guardrails.
 - **Lab-only**, enforced as above. Rules of engagement written down in the report.
 - **Audit log**: every offensive action, its target, operator, timestamp and result, append
   only. This is both a safety control and demo material.
+  Implemented in #107: table `offensive_audit_log` (migration 0008) without foreign keys, so
+  it outlives deleted domains and runs, and a database trigger refuses UPDATE, DELETE and
+  TRUNCATE. Refusals are written too (a start against a non-lab target, an approval of the
+  wrong step, a step the gate blocked). Read it with `GET /api/offensive/audit?domain_id=&run_id=`.
+  There is no login yet, so every offensive action carries the operator's name in its body;
+  real authentication replaces that later (known limitation).
+- **Human-in-the-loop** (#107): a run is created with its plan and waits in
+  `awaiting_approval`. `POST /api/offensive/runs/{id}/approve {operator, step}` approves exactly
+  the step shown (any other index is a 409), the worker executes that one step and the run waits
+  again. No worker is held while a human decides, and the worker refuses a step that is not the
+  one in the approved plan.
 - **No real personal data** anywhere in the lab.
 - **Reversible**: snapshots of the VM so we can reset between runs.
 - The legal/ethical chapter (5.x) is extended for the active phase: Belgian law on
