@@ -25,5 +25,6 @@ The blueprint of the project: what we build, why, and how.
 9. [Deliverables](project/09-deliverables.md)
 10. [Data Contract](project/10-data-contract.md)
 11. [Demo Scenario](project/11-demo-scenario.md)
+12. [Offensive Security Module (design)](project/12-offensive-security.md)
 
 This overview is a living document: when a decision changes during development, the relevant section is updated in the same pull request.
